@@ -25,6 +25,16 @@ flowchart LR
 3. **Fan Dimmer (`Shelly Dimmer 2`):** Sits on your local Wi-Fi network, advertises itself via mDNS (`_http._tcp`), and accepts unencrypted local HTTP requests—no cloud, no account, and no encryption keys needed.
 4. **Local WebUI:** Open the `WebUI` URL printed in the TUI (e.g. `http://192.168.193.188:8081`) from your computer, phone, or tablet on the same Wi-Fi network to monitor fan speed and HR or adjust controls.
 
+<p align="center">
+  <img src="images/webui-dashboard-mobile.png" alt="opendraft mobile WebUI dashboard" width="390">
+  <img src="images/webui-thresholds-mobile.png" alt="opendraft mobile HR threshold editor" width="390">
+</p>
+
+<p align="center">
+  <img src="images/tui-discovery.svg" alt="opendraft TUI device discovery" width="560">
+  <img src="images/tui-dashboard.svg" alt="opendraft TUI live dashboard" width="560">
+</p>
+
 ---
 
 ## Hardware & Software Checklist
