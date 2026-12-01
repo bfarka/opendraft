@@ -73,3 +73,41 @@ func TestEmitConnectedRegistersAddressesAndDeduplicates(t *testing.T) {
 		t.Fatalf("expected address %s to be registered", id2)
 	}
 }
+
+func TestHandleDisconnectClosesMatchingActiveStream(t *testing.T) {
+	var addr1, addr2 bluetooth.Address
+	addr1.Set("dba1e49d-4fb3-4187-e610-77b59cc93f5d")
+	addr2.Set("a49579d0-110b-571b-48e5-e5aff9942f15")
+
+	stream := newHRStream(4)
+	src := &Source{
+		addresses:     make(map[string]bluetooth.Address),
+		connectedAddr: addr1,
+		connectedID:   "dba1e49d-4fb3-4187-e610-77b59cc93f5d",
+		activeStream:  stream,
+	}
+
+	// Non-matching address must not close the active stream.
+	src.handleDisconnect(addr2, nil)
+	select {
+	case _, ok := <-stream.ch:
+		if !ok {
+			t.Fatal("stream closed for non-matching address")
+		}
+	default:
+	}
+
+	// Matching address must close the active stream and clear state.
+	src.handleDisconnect(addr1, nil)
+	select {
+	case _, ok := <-stream.ch:
+		if ok {
+			t.Fatal("expected stream channel to be closed on matching disconnect")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for stream channel to close")
+	}
+	if src.activeStream != nil {
+		t.Fatal("expected activeStream to be cleared after disconnect")
+	}
+}

@@ -10,6 +10,9 @@ import (
 	"tinygo.org/x/bluetooth"
 
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	otellog "go.opentelemetry.io/otel/log"
 )
 
 var (
@@ -21,13 +24,23 @@ var (
 type Source struct {
 	adapter     *bluetooth.Adapter
 	connectedFn func(context.Context) []domain.HRDevice
+	telemetry   *telemetry.Manager
 
-	mu        sync.Mutex
-	enabled   bool
-	scanning  bool
-	scanDone  chan struct{}
-	addresses map[string]bluetooth.Address
-	connected *bluetooth.Device
+	mu            sync.Mutex
+	enabled       bool
+	scanning      bool
+	scanDone      chan struct{}
+	addresses     map[string]bluetooth.Address
+	connected     *bluetooth.Device
+	connectedAddr bluetooth.Address
+	connectedID   string
+	activeStream  *hrStream
+}
+
+// WithTelemetry attaches an optional telemetry Manager for recording BLE RSSI and events.
+func (s *Source) WithTelemetry(t *telemetry.Manager) *Source {
+	s.telemetry = t
+	return s
 }
 
 // NewSource creates a BLE HeartRateSource backed by the default Bluetooth adapter.
@@ -48,8 +61,38 @@ func (s *Source) ensureEnabled() error {
 	if err := s.adapter.Enable(); err != nil {
 		return fmt.Errorf("enable bluetooth adapter: %w", err)
 	}
+	s.adapter.SetConnectionStateHandler(func(device bluetooth.Device, state bluetooth.ConnectionState) {
+		if state.Connected {
+			return
+		}
+		s.handleDisconnect(device.Address, state.Err)
+	})
 	s.enabled = true
 	return nil
+}
+
+func (s *Source) handleDisconnect(addr bluetooth.Address, reason error) {
+	s.mu.Lock()
+	if s.activeStream == nil || s.connectedAddr != addr {
+		s.mu.Unlock()
+		return
+	}
+	stream := s.activeStream
+	devID := s.connectedID
+	s.activeStream = nil
+	s.connected = nil
+	s.connectedAddr = bluetooth.Address{}
+	s.connectedID = ""
+	s.mu.Unlock()
+
+	stream.close()
+	if s.telemetry != nil {
+		attrs := []attribute.KeyValue{attribute.String("ble.device.id", devID)}
+		if reason != nil {
+			attrs = append(attrs, attribute.String("error.message", reason.Error()))
+		}
+		s.telemetry.LogEvent(context.Background(), otellog.SeverityWarn, "ble_hr_disconnected", "BLE HR device disconnected", attrs...)
+	}
 }
 
 func (s *Source) stopScan() {
@@ -114,6 +157,14 @@ func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
 			s.mu.Lock()
 			s.addresses[id] = res.Address
 			s.mu.Unlock()
+			if s.telemetry != nil {
+				s.telemetry.SetBLERSSI(res.RSSI)
+				s.telemetry.LogEvent(ctx, otellog.SeverityDebug, "ble_hr_discovered", "Discovered BLE HR device",
+					attribute.String("ble.device.id", id),
+					attribute.String("ble.device.name", name),
+					attribute.Int("ble.rssi", int(res.RSSI)),
+				)
+			}
 
 			seenMu.Lock()
 			_, already := seen[id]
@@ -139,29 +190,51 @@ func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
 }
 
 // Connect connects to the given BLE device ID, subscribes to 0x2A37 notifications,
-// and streams decoded HR readings until ctx is canceled or Close is called.
+// and streams decoded HR readings until ctx is canceled, the peripheral disconnects, or Close is called.
 func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HRReading, error) {
 	if err := s.ensureEnabled(); err != nil {
 		return nil, err
 	}
 
+	// Stop any active scan before initiating a BLE connection on macOS/Linux.
+	s.stopScan()
+
 	s.mu.Lock()
 	addr, ok := s.addresses[deviceID]
 	s.mu.Unlock()
+
+	usedCached := ok
 	if !ok {
-		addr.Set(deviceID)
-		if addr == (bluetooth.Address{}) {
-			return nil, fmt.Errorf("ble device %q not found in recent scan", deviceID)
+		if scannedAddr, found := s.scanForDevice(ctx, deviceID, 5*time.Second); found {
+			addr = scannedAddr
+			usedCached = false
+		} else {
+			addr.Set(deviceID)
+			if addr == (bluetooth.Address{}) {
+				return nil, fmt.Errorf("ble device %q not found in recent scan", deviceID)
+			}
 		}
 	}
-
-	// Stop any active scan once before initiating a BLE connection on macOS/Linux.
-	s.stopScan()
 
 	dev, err := s.adapter.Connect(addr, bluetooth.ConnectionParams{
 		ConnectionTimeout: bluetooth.NewDuration(10 * time.Second),
 	})
+	if err != nil && usedCached && ctx.Err() == nil {
+		// Cached CoreBluetooth/BlueZ peripheral handle can go stale after a disconnect;
+		// run a short targeted scan to refresh it and retry once.
+		if refreshedAddr, found := s.scanForDevice(ctx, deviceID, 5*time.Second); found {
+			dev, err = s.adapter.Connect(refreshedAddr, bluetooth.ConnectionParams{
+				ConnectionTimeout: bluetooth.NewDuration(10 * time.Second),
+			})
+		}
+	}
 	if err != nil {
+		if s.telemetry != nil {
+			s.telemetry.LogEvent(ctx, otellog.SeverityWarn, "ble_hr_connect_failed", "BLE HR connect failed",
+				attribute.String("ble.device.id", deviceID),
+				attribute.String("error.message", err.Error()),
+			)
+		}
 		return nil, fmt.Errorf("connect to %s: %w", deviceID, err)
 	}
 	if dev.Address == (bluetooth.Address{}) {
@@ -202,14 +275,24 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		return nil, fmt.Errorf("heart rate characteristic 0x2A37 not found on %s", deviceID)
 	}
 
+	stream := newHRStream(16)
+
 	s.mu.Lock()
-	if s.connected != nil {
-		_ = s.connected.Disconnect()
-	}
+	prevDev := s.connected
+	prevStream := s.activeStream
 	s.connected = &dev
+	s.connectedAddr = dev.Address
+	s.connectedID = deviceID
+	s.activeStream = stream
 	s.mu.Unlock()
 
-	stream := newHRStream(16)
+	if prevStream != nil {
+		prevStream.close()
+	}
+	if prevDev != nil {
+		_ = prevDev.Disconnect()
+	}
+
 	if err := hrChar.EnableNotifications(func(buf []byte) {
 		bpm, parseErr := ParseHeartRateMeasurement(buf)
 		if parseErr != nil {
@@ -217,19 +300,63 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		}
 		stream.send(domain.HRReading{BPM: bpm, Timestamp: time.Now()})
 	}); err != nil {
+		s.mu.Lock()
+		if s.activeStream == stream {
+			s.activeStream = nil
+			s.connected = nil
+			s.connectedAddr = bluetooth.Address{}
+			s.connectedID = ""
+		}
+		s.mu.Unlock()
 		_ = dev.Disconnect()
 		stream.close()
 		return nil, fmt.Errorf("enable HR notifications: %w", err)
+	}
+
+	if s.telemetry != nil {
+		s.telemetry.LogEvent(ctx, otellog.SeverityInfo, "ble_hr_connected", "BLE HR device connected",
+			attribute.String("ble.device.id", deviceID),
+		)
 	}
 
 	go func() {
 		<-ctx.Done()
 		_ = hrChar.EnableNotifications(nil)
 		_ = dev.Disconnect()
+		s.mu.Lock()
+		if s.activeStream == stream {
+			s.activeStream = nil
+			s.connected = nil
+			s.connectedAddr = bluetooth.Address{}
+			s.connectedID = ""
+		}
+		s.mu.Unlock()
 		stream.close()
 	}()
 
 	return stream.ch, nil
+}
+
+func (s *Source) scanForDevice(parent context.Context, deviceID string, timeout time.Duration) (bluetooth.Address, bool) {
+	scanCtx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+
+	ch, err := s.Scan(scanCtx)
+	if err != nil {
+		return bluetooth.Address{}, false
+	}
+	for dev := range ch {
+		if dev.ID == deviceID {
+			cancel()
+			s.mu.Lock()
+			addr, ok := s.addresses[deviceID]
+			s.mu.Unlock()
+			if ok {
+				return addr, true
+			}
+		}
+	}
+	return bluetooth.Address{}, false
 }
 
 type hrStream struct {
@@ -267,8 +394,15 @@ func (s *hrStream) close() {
 func (s *Source) Close() error {
 	s.mu.Lock()
 	dev := s.connected
+	stream := s.activeStream
 	s.connected = nil
+	s.connectedAddr = bluetooth.Address{}
+	s.connectedID = ""
+	s.activeStream = nil
 	s.mu.Unlock()
+	if stream != nil {
+		stream.close()
+	}
 	if dev != nil {
 		return dev.Disconnect()
 	}

@@ -21,6 +21,7 @@
         <span id="conn-badge" class="badge badge-muted">Connecting…</span>
         <span id="run-badge" class="badge badge-muted">STOPPED</span>
         <span id="mode-badge" class="badge badge-muted">AUTO</span>
+        <button id="otel-toggle-btn" type="button" class="btn btn-ghost" title="Toggle Dynatrace OpenTelemetry ingestion">OTel: OFF</button>
         <button id="open-devices-btn" type="button" class="btn btn-ghost">Devices</button>
         <button id="open-thresholds-btn" type="button" class="btn btn-ghost">Thresholds</button>
       </div>
@@ -68,6 +69,7 @@
         <div class="card-head">
           <h2 id="hr-heading">Heart Rate</h2>
           <div class="card-head-actions">
+            <button id="hr-reconnect-btn" type="button" class="btn btn-ghost btn-sm" hidden>Reconnect</button>
             <button id="card-scan-btn" type="button" class="btn btn-ghost btn-sm">Discover</button>
             <span id="hr-conn-badge" class="badge badge-muted">Disconnected</span>
           </div>

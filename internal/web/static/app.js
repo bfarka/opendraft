@@ -6,6 +6,7 @@
     connBadge: $('conn-badge'),
     runBadge: $('run-badge'),
     modeBadge: $('mode-badge'),
+    otelToggleBtn: $('otel-toggle-btn'),
     alertBanner: $('alert-banner'),
     toggleRunBtn: $('toggle-run-btn'),
     appliedSpeed: $('applied-speed'),
@@ -50,6 +51,7 @@
     dlgError: $('dlg-error'),
     openDevicesBtn: $('open-devices-btn'),
     cardScanBtn: $('card-scan-btn'),
+    hrReconnectBtn: $('hr-reconnect-btn'),
     devicesDialog: $('devices-dialog'),
     closeDevicesBtn: $('close-devices-btn'),
     scanDevicesBtn: $('scan-devices-btn'),
@@ -111,6 +113,19 @@
     els.modeAutoBtn.setAttribute('aria-pressed', String(!isManual));
     els.modeManualBtn.setAttribute('aria-pressed', String(isManual));
 
+    if (els.otelToggleBtn) {
+      const tel = st.telemetry || {};
+      if (tel.enabled) {
+        els.otelToggleBtn.textContent = tel.last_err ? 'OTel: ERR' : 'OTel: ON';
+        els.otelToggleBtn.className = tel.last_err ? 'btn btn-danger' : 'btn btn-primary';
+        els.otelToggleBtn.title = tel.last_err ? `OTel export error: ${tel.last_err}` : `Exporting to ${tel.endpoint || 'OTLP'}`;
+      } else {
+        els.otelToggleBtn.textContent = 'OTel: OFF';
+        els.otelToggleBtn.className = 'btn btn-ghost';
+        els.otelToggleBtn.title = tel.endpoint ? `Click to enable OTel export to ${tel.endpoint}` : 'Click to enable OTel export (configure otel_endpoint)';
+      }
+    }
+
     // Fan metrics
     els.appliedSpeed.textContent = `${st.applied_speed}%`;
     els.targetSpeed.textContent = `${st.target_speed}%`;
@@ -139,6 +154,9 @@
       els.hrDeviceName.textContent = st.hr_device.name || st.hr_device.id;
     } else {
       els.hrDeviceName.textContent = 'None selected';
+    }
+    if (els.hrReconnectBtn) {
+      els.hrReconnectBtn.hidden = !(st.hr_device && !st.hr_connected);
     }
 
     if (st.fan_device) {
@@ -573,12 +591,43 @@
   }
 
   els.openThresholdsBtn.addEventListener('click', openThresholdsDialog);
+  if (els.otelToggleBtn) {
+    els.otelToggleBtn.addEventListener('click', async () => {
+      const currentlyEnabled = Boolean(latestState && latestState.telemetry && latestState.telemetry.enabled);
+      els.otelToggleBtn.disabled = true;
+      try {
+        render(await postJSON('/api/telemetry', { enabled: !currentlyEnabled }));
+      } catch (err) {
+        if (els.alertBanner) {
+          els.alertBanner.textContent = `OTel: ${err.message}`;
+          els.alertBanner.hidden = false;
+        }
+      } finally {
+        els.otelToggleBtn.disabled = false;
+      }
+    });
+  }
   els.closeThresholdsBtn.addEventListener('click', () => els.thresholdsDialog.close());
   els.cancelThresholdsBtn.addEventListener('click', () => els.thresholdsDialog.close());
   enableLightDismissFallback(els.thresholdsDialog);
 
   els.openDevicesBtn.addEventListener('click', () => openDevicesDialog(false));
   els.cardScanBtn.addEventListener('click', () => openDevicesDialog(true));
+  if (els.hrReconnectBtn) {
+    els.hrReconnectBtn.addEventListener('click', async () => {
+      els.hrReconnectBtn.disabled = true;
+      try {
+        render(await postJSON('/api/hr/reconnect'));
+      } catch (err) {
+        if (els.alertBanner) {
+          els.alertBanner.textContent = err.message;
+          els.alertBanner.hidden = false;
+        }
+      } finally {
+        els.hrReconnectBtn.disabled = false;
+      }
+    });
+  }
   els.closeDevicesBtn.addEventListener('click', () => els.devicesDialog.close());
   els.scanDevicesBtn.addEventListener('click', startDeviceScan);
   els.stopScanBtn.addEventListener('click', async () => {

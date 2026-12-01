@@ -14,19 +14,23 @@ import (
 
 // Config holds persisted device selections and HR-to-fan curve settings.
 type Config struct {
-	BLEDeviceID   string `json:"ble_device_id,omitempty"`
-	BLEDeviceName string `json:"ble_device_name,omitempty"`
-	FanDeviceID   string `json:"fan_device_id,omitempty"`
-	FanDeviceName string `json:"fan_device_name,omitempty"`
-	FanHost       string `json:"fan_host,omitempty"`
-	FanModel      string `json:"fan_model,omitempty"`
-	MinHR         uint8  `json:"min_hr"`
-	MaxHR         uint8  `json:"max_hr"`
-	MinSpeed      int    `json:"min_speed"`
-	MaxSpeed      int    `json:"max_speed"`
-	WindowSeconds int    `json:"window_seconds"`
-	Percentile    int    `json:"percentile"`
-	WebPort       int    `json:"web_port"`
+	BLEDeviceID         string `json:"ble_device_id,omitempty"`
+	BLEDeviceName       string `json:"ble_device_name,omitempty"`
+	FanDeviceID         string `json:"fan_device_id,omitempty"`
+	FanDeviceName       string `json:"fan_device_name,omitempty"`
+	FanHost             string `json:"fan_host,omitempty"`
+	FanModel            string `json:"fan_model,omitempty"`
+	MinHR               uint8  `json:"min_hr"`
+	MaxHR               uint8  `json:"max_hr"`
+	MinSpeed            int    `json:"min_speed"`
+	MaxSpeed            int    `json:"max_speed"`
+	WindowSeconds       int    `json:"window_seconds"`
+	Percentile          int    `json:"percentile"`
+	WebPort             int    `json:"web_port"`
+	OTELEnabled         bool   `json:"otel_enabled"`
+	OTELEndpoint        string `json:"otel_endpoint,omitempty"`
+	OTELToken           string `json:"otel_token,omitempty"`
+	OTELIntervalSeconds int    `json:"otel_interval_seconds"`
 }
 
 // HasSavedDevices reports whether both a BLE HR device and a fan dimmer are saved.
@@ -59,13 +63,15 @@ func (c Config) SavedFanDevice() domain.FanDevice {
 // Default returns a Config populated with sensible indoor cycling defaults.
 func Default() Config {
 	return Config{
-		MinHR:         120,
-		MaxHR:         165,
-		MinSpeed:      15,
-		MaxSpeed:      100,
-		WindowSeconds: 120,
-		Percentile:    80,
-		WebPort:       8081,
+		MinHR:               120,
+		MaxHR:               165,
+		MinSpeed:            15,
+		MaxSpeed:            100,
+		WindowSeconds:       120,
+		Percentile:          80,
+		WebPort:             8081,
+		OTELEnabled:         false,
+		OTELIntervalSeconds: 2,
 	}
 }
 
@@ -97,6 +103,9 @@ func Load(path string) (Config, error) {
 	}
 	if cfg.Percentile <= 0 || cfg.Percentile > 100 {
 		cfg.Percentile = def.Percentile
+	}
+	if cfg.OTELIntervalSeconds <= 0 {
+		cfg.OTELIntervalSeconds = def.OTELIntervalSeconds
 	}
 	return cfg, nil
 }
