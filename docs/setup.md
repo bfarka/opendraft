@@ -30,6 +30,11 @@ flowchart LR
   <img src="images/webui-thresholds-mobile.png" alt="opendraft mobile HR threshold editor" width="390">
 </p>
 
+<p align="center">
+  <img src="images/tui-discovery.svg" alt="opendraft TUI device discovery" width="560">
+  <img src="images/tui-dashboard.svg" alt="opendraft TUI live dashboard" width="560">
+</p>
+
 ---
 
 ## Hardware & Software Checklist

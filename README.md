@@ -99,6 +99,13 @@ When running, `opendraft` serves an embedded WebUI on `--web-addr` (default `:80
   <img src="docs/images/webui-thresholds-mobile.png" alt="opendraft mobile HR threshold and curve editor" width="390">
 </p>
 
+The terminal interface is available alongside the WebUI for discovery and live control:
+
+<p align="center">
+  <img src="docs/images/tui-discovery.svg" alt="opendraft TUI device discovery" width="560">
+  <img src="docs/images/tui-dashboard.svg" alt="opendraft TUI live dashboard" width="560">
+</p>
+
 ## Configuration
 
 Settings are saved automatically to `~/.config/opendraft/config.json`:

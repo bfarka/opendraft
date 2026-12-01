@@ -37,6 +37,13 @@ The responsive dashboard and threshold editor are designed for phones and tablet
   <img src="../images/webui-thresholds-mobile.png" alt="Mobile HR threshold editor" width="390">
 </p>
 
+The terminal interface also includes matching discovery and live dashboard views:
+
+<p align="center">
+  <img src="../images/tui-discovery.svg" alt="TUI device discovery" width="560">
+  <img src="../images/tui-dashboard.svg" alt="TUI live dashboard" width="560">
+</p>
+
 ## Design & Architecture
 
 - **`internal/web/bridge.go`**: Thread-safe `Bridge` connecting `control.Loop`, `config.Config`, and device metadata to the HTTP server. Supports `Subscribe()`/`Unsubscribe()` channels for SSE fan-out and `Notify()` on state/HR updates.

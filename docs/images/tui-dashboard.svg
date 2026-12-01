@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="720" viewBox="0 0 1180 720">
+  <rect width="1180" height="720" fill="#0d1117"/>
+  <rect x="24" y="24" width="1132" height="672" rx="14" fill="#161b22" stroke="#30363d" stroke-width="2"/>
+  <text x="48" y="78" fill="#d2a8ff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="24" font-weight="700">opendraft (v1.0.0) — Live Dashboard</text>
+  <rect x="48" y="112" width="1084" height="250" rx="10" fill="#161b22" stroke="#58a6ff" stroke-width="3"/>
+  <text x="72" y="152" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">HR Monitor : TICKR FIT 4C31</text>
+  <text x="72" y="184" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">Dimmer Fan : Shelly Dimmer (local device)</text>
+  <text x="72" y="232" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="22" font-weight="700">Heart Rate : 155 bpm  (P80 120s: 155 bpm, 1/120s)</text>
+  <text x="72" y="268" fill="#e3b341" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">Mode       : MANUAL</text>
+  <text x="72" y="304" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">Fan Speed  : 92%  [██████████████████████░░░] (target 92%)</text>
+  <text x="72" y="340" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">HR Curve   : &lt;=120 bpm → 15%  |  165+ bpm → 100%  (P80/120s)</text>
+  <rect x="48" y="390" width="250" height="64" rx="8" fill="#f85149"/>
+  <text x="172" y="430" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="21" font-weight="700">■ STOP FAN</text>
+  <rect x="318" y="390" width="250" height="64" rx="8" fill="#388bfd"/>
+  <text x="443" y="430" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="21" font-weight="700">🔍 SCAN DEVICES</text>
+  <rect x="48" y="482" width="520" height="144" rx="10" fill="#161b22" stroke="#30363d" stroke-width="2"/>
+  <rect x="612" y="482" width="520" height="144" rx="10" fill="#161b22" stroke="#30363d" stroke-width="2"/>
+  <text x="72" y="522" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" font-weight="700">HR History (120s)</text>
+  <polyline points="72,590 118,566 164,576 210,548 256,558 302,530 348,540 394,512 440,522 486,540 532,506" fill="none" stroke="#58a6ff" stroke-width="4"/>
+  <text x="636" y="522" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" font-weight="700">Fan Curve (120–165 bpm → 15–100%)</text>
+  <line x1="636" y1="588" x2="1100" y2="588" stroke="#30363d" stroke-width="2"/>
+  <polyline points="636,588 690,588 760,588 820,548 900,520 980,496 1100,496" fill="none" stroke="#58a6ff" stroke-width="4"/>
+  <text x="48" y="658" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">Connected • WebUI: http://localhost:8081</text>
+  <text x="48" y="684" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17">tab/←/→: select button • space/enter: press • c: edit curve • a: AUTO/MANUAL • +/-: speed • q: quit</text>
+</svg>
