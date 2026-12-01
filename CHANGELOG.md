@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.1](https://github.com/bfarka/opendraft/compare/v1.7.0...v1.7.1) (2026-12-01)
+
+
+### Documentation
+
+* add TUI screenshots ([d00bfcc](https://github.com/bfarka/opendraft/commit/d00bfcc92367480977331c3e6f82380d9599d581))
+* add WebUI and TUI screenshots ([721a9db](https://github.com/bfarka/opendraft/commit/721a9db4fbc48c3579e77a4ac64ebd26803b2f69))
+* add WebUI screenshots ([1866eaa](https://github.com/bfarka/opendraft/commit/1866eaaa5b740ccf459fd69a5a4eee3a807d0fc1))
+
 ## [1.7.0](https://github.com/bfarka/opendraft/compare/v1.6.0...v1.7.0) (2026-12-01)
 
 
