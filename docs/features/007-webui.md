@@ -28,6 +28,15 @@ As an indoor cyclist, I want a local WebUI served by `opendraft` so that I can m
   - Automatic light/dark theme support (`color-scheme: light dark`) and responsive layout
 - [x] Unit tests cover the HTTP handlers, SSE stream, state bridge thread-safety, device discovery/selection, and curve validation.
 
+## Screenshots
+
+The responsive dashboard and threshold editor are designed for phones and tablets as well as desktop browsers.
+
+<p align="center">
+  <img src="../images/webui-dashboard-mobile.png" alt="Mobile WebUI dashboard" width="390">
+  <img src="../images/webui-thresholds-mobile.png" alt="Mobile HR threshold editor" width="390">
+</p>
+
 ## Design & Architecture
 
 - **`internal/web/bridge.go`**: Thread-safe `Bridge` connecting `control.Loop`, `config.Config`, and device metadata to the HTTP server. Supports `Subscribe()`/`Unsubscribe()` channels for SSE fan-out and `Notify()` on state/HR updates.
