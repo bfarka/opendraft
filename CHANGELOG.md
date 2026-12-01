@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.0](https://github.com/bfarka/opendraft/compare/v1.6.0...v1.7.0) (2026-12-01)
+
+
+### Features
+
+* **ci:** publish linux amd64/arm64 release binaries ([94a28ab](https://github.com/bfarka/opendraft/commit/94a28ab1467d288319e5d695346073f20e692e11))
+* **ci:** publish linux amd64/arm64 release binaries ([0b6c17c](https://github.com/bfarka/opendraft/commit/0b6c17cfccbdfeeee1c59dddd24f11d1bd979177))
+
 ## [1.6.0](https://github.com/bfarka/opendraft/compare/v1.5.0...v1.6.0) (2026-11-26)
 
 
