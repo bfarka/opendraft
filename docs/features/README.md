@@ -18,3 +18,4 @@ Use [`_template.md`](_template.md) when adding a new feature (`NNN-short-name.md
 | 008 | Display Application Version in UI | Implemented | [007-ui-version.md](007-ui-version.md) |
 | 009 | Shelly Leading-Edge Mode Protection | Implemented | [009-shelly-leading-edge.md](009-shelly-leading-edge.md) |
 | 010 | ANT+ Heart Rate Source | Implemented | [010-ant-plus-hr-source.md](010-ant-plus-hr-source.md) |
+| 011 | Linux Release Binaries on GitHub Releases | Implemented | [011-release-binaries.md](011-release-binaries.md) |
