@@ -23,3 +23,4 @@ Use [`_template.md`](_template.md) when adding a new feature (`NNN-short-name.md
 | 009 | CI Test Coverage, Test Results & Go Linting | Implemented | [009-ci-coverage-lint.md](009-ci-coverage-lint.md) |
 | 012 | Workout Activity & Metrics Storage | Implemented | [009-workout-activity-storage.md](009-workout-activity-storage.md) |
 | 013 | WebUI End-to-End Tests & CI PR Reporting | Implemented | [009-webui-e2e-tests.md](009-webui-e2e-tests.md) |
+| 014 | Polar H10 EKG Streaming & Session Recording | Implemented | [014-polar-h10-ekg.md](014-polar-h10-ekg.md) |

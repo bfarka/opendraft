@@ -33,6 +33,17 @@ func TestMockAdapters(t *testing.T) {
 	if fdev.ID != "shellydimmer2-mock01" {
 		t.Fatalf("unexpected mock fan device: %+v", fdev)
 	}
+
+	// Verify Polar H10 Mock streams both HR readings and synthetic EKG packets.
+	pCtx, pCancel := context.WithCancel(ctx)
+	defer pCancel()
+	if _, err := hr.Connect(pCtx, "mock-polar-h10"); err != nil {
+		t.Fatalf("mockHRSource.Connect(mock-polar-h10): %v", err)
+	}
+	pkt := <-hr.EKG()
+	if pkt.SampleRate != 130 || len(pkt.SamplesUV) == 0 {
+		t.Fatalf("expected 130 Hz EKG packet from mock-polar-h10, got %+v", pkt)
+	}
 }
 
 func TestFormatWebURLWithIP(t *testing.T) {

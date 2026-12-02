@@ -685,3 +685,65 @@ func TestWorkoutsEndpoints(t *testing.T) {
 		t.Fatalf("GET deleted workout = %d, want 404", rr.Code)
 	}
 }
+
+func TestBridgeEKGStreamAndRecordingState(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(ctx, loop, "", config.Default())
+
+	ch, unsub := bridge.SubscribeEKG()
+	defer unsub()
+
+	pkt := domain.EKGPacket{
+		Timestamp:  time.Now(),
+		SensorTSNs: 42000,
+		SampleRate: 130,
+		SamplesUV:  []int32{100, 250, -80},
+	}
+	bridge.PublishEKG(pkt)
+
+	select {
+	case got := <-ch:
+		if len(got.SamplesUV) != 3 || got.SamplesUV[1] != 250 {
+			t.Fatalf("unexpected EKG packet: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for EKG packet")
+	}
+
+	st := bridge.Snapshot()
+	if !st.EKGActive {
+		t.Fatal("expected EKGActive=true after PublishEKG")
+	}
+
+	// Verify GET /api/ekg SSE endpoint streams published EKG packets.
+	h := NewHandler(bridge)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/ekg")
+	if err != nil {
+		t.Fatalf("GET /api/ekg: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/ekg status = %d, want 200", resp.StatusCode)
+	}
+
+	bridge.PublishEKG(pkt)
+
+	buf := make([]byte, 2048)
+	var body string
+	for !strings.Contains(body, "event: ekg") {
+		n, err := resp.Body.Read(buf)
+		if err != nil {
+			t.Fatalf("read /api/ekg SSE: %v (got %q)", err, body)
+		}
+		body += string(buf[:n])
+	}
+	if !strings.Contains(body, `"sample_rate":130`) {
+		t.Fatalf("unexpected /api/ekg SSE payload: %q", body)
+	}
+}

@@ -163,6 +163,36 @@ body {
   border-color: var(--err);
 }
 
+.badge-rec {
+  color: var(--err);
+  border-color: var(--err);
+  background: color-mix(in srgb, var(--err) 14%, transparent);
+  font-weight: 700;
+}
+
+.card-ekg {
+  grid-column: 1 / -1;
+}
+
+.card-ekg[hidden] {
+  display: none;
+}
+
+.ekg-canvas {
+  width: 100%;
+  height: 180px;
+  display: block;
+  border-radius: 8px;
+  background: #0b1215;
+  border: 1px solid var(--border);
+}
+
+.rec-info {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  word-break: break-all;
+}
+
 .badge-brand {
   color: var(--brand);
   border-color: var(--brand);
