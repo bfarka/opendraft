@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/bfarka/opendraft/internal/domain"
 	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
+	"github.com/bfarka/opendraft/internal/workout"
 )
 
 type stubFan struct {
@@ -589,5 +591,97 @@ func TestSelectFanConfiguresLeadingEdge(t *testing.T) {
 	}
 	if !strings.Contains(st.ErrMsg, "Leading-edge mode warning") {
 		t.Fatalf("expected leading-edge warning in state error, got %q", st.ErrMsg)
+	}
+}
+
+func TestWorkoutsEndpoints(t *testing.T) {
+	dir := t.TempDir()
+	store := workout.NewStore(dir)
+	rec := workout.NewRecorder(store)
+
+	id := "2026-12-02T12-00-00Z_abc123"
+	content := strings.Join([]string{
+		`{"type":"header","schema_version":1,"id":"` + id + `","started_at":"2026-12-02T12:00:00Z"}`,
+		`{"type":"sample","ts":"2026-12-02T12:00:00Z","elapsed_s":0,"mode":"AUTO","hr_connected":true,"metrics":{"hr_bpm":135,"effective_bpm":135,"fan_target_pct":45,"fan_applied_pct":45}}`,
+		`{"type":"summary","ended_at":"2026-12-02T12:00:30Z","duration_s":30,"sample_count":1,"stats":{"hr_bpm":{"min":135,"max":135,"avg":135,"count":1}}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(content), 0o644); err != nil {
+		t.Fatalf("write workout fixture: %v", err)
+	}
+
+	bridge := NewBridge(context.Background(), nil, "", config.Default())
+	bridge.SetWorkout(store, rec)
+	h := NewHandler(bridge)
+
+	// List
+	req := httptest.NewRequest(http.MethodGet, "/api/workouts", nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /api/workouts = %d, want 200", rr.Code)
+	}
+	var listResp struct {
+		Workouts []workout.WorkoutOverview `json:"workouts"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(listResp.Workouts) != 1 || listResp.Workouts[0].ID != id {
+		t.Fatalf("unexpected workouts list: %+v", listResp.Workouts)
+	}
+
+	// Get detail
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id, nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /api/workouts/{id} = %d, want 200", rr.Code)
+	}
+	var detail workout.WorkoutDetail
+	if err := json.Unmarshal(rr.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("decode detail: %v", err)
+	}
+	if len(detail.Samples) != 1 {
+		t.Fatalf("expected 1 sample, got %d", len(detail.Samples))
+	}
+
+	// Export CSV
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id+"/export?format=csv", nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "hr_bpm") {
+		t.Fatalf("GET export csv failed: code=%d body=%q", rr.Code, rr.Body.String())
+	}
+
+	// Export JSONL
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id+"/export?format=jsonl", nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"type":"header"`) {
+		t.Fatalf("GET export jsonl failed: code=%d", rr.Code)
+	}
+
+	// Bad format
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id+"/export?format=fit", nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("GET export unsupported format = %d, want 400", rr.Code)
+	}
+
+	// Delete
+	req = httptest.NewRequest(http.MethodDelete, "/api/workouts/"+id, nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/workouts/{id} = %d, want 200", rr.Code)
+	}
+
+	// Missing returns 404
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id, nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("GET deleted workout = %d, want 404", rr.Code)
 	}
 }

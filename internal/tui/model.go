@@ -14,6 +14,7 @@ import (
 	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
 	"github.com/bfarka/opendraft/internal/web"
+	"github.com/bfarka/opendraft/internal/workout"
 )
 
 type viewState int
@@ -113,6 +114,7 @@ type Model struct {
 	webBridge    *web.Bridge
 	webURL       string
 	telemetry    *telemetry.Manager
+	workoutRec   *workout.Recorder
 }
 
 // NewModel initializes the TUI model.
@@ -186,6 +188,45 @@ func (m Model) WithTelemetry(t *telemetry.Manager) Model {
 		m.loop.SetTelemetry(t)
 	}
 	return m
+}
+
+// WithWorkoutRecorder attaches a workout.Recorder for TUI-driven sessions.
+func (m Model) WithWorkoutRecorder(rec *workout.Recorder) Model {
+	m.workoutRec = rec
+	return m
+}
+
+func (m *Model) workoutMeta() workout.SessionMeta {
+	meta := workout.SessionMeta{
+		AppVersion: m.version,
+		Curve: &workout.CurveMeta{
+			MinHR:         m.cfg.MinHR,
+			MaxHR:         m.cfg.MaxHR,
+			MinSpeed:      m.cfg.MinSpeed,
+			MaxSpeed:      m.cfg.MaxSpeed,
+			WindowSeconds: m.cfg.WindowSeconds,
+			Percentile:    m.cfg.Percentile,
+		},
+	}
+	if m.selectedHR != nil {
+		meta.HRDevice = &workout.DeviceMeta{ID: m.selectedHR.ID, Name: m.selectedHR.Name}
+	}
+	if m.selectedFan != nil {
+		meta.FanDevice = &workout.DeviceMeta{
+			ID:    m.selectedFan.ID,
+			Name:  m.selectedFan.Name,
+			Host:  m.selectedFan.IP,
+			Model: m.selectedFan.Model,
+		}
+	}
+	return meta
+}
+
+func (m *Model) syncWorkout() {
+	if m.workoutRec == nil || m.loop == nil {
+		return
+	}
+	_ = m.workoutRec.Sync(m.loop.State(), m.workoutMeta())
 }
 
 func (m *Model) notifyWeb() {
