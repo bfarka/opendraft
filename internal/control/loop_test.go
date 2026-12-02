@@ -156,3 +156,38 @@ func TestLoopUsesPercentileWindowAndClearsOnTimeout(t *testing.T) {
 		t.Fatalf("expected cleared window after timeout, got %+v", snap)
 	}
 }
+
+func TestLoopSettersAndHistory(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	fan1 := &fakeFan{}
+	fan2 := &fakeFan{}
+	loop := NewLoop(LinearMapper{MinHR: 120, MaxHR: 160, MinSpeed: 20, MaxSpeed: 100}, fan1)
+	loop.nowFn = func() time.Time { return now }
+	ctx := context.Background()
+
+	loop.Start(ctx)
+	loop.HandleHR(ctx, domain.HRReading{BPM: 140, Timestamp: now})
+	if hist := loop.History(nil); len(hist) != 120 || hist[len(hist)-1] != 140 {
+		t.Fatalf("History() len=%d last=%d, want len=120 last=140", len(hist), hist[len(hist)-1])
+	}
+
+	// SetMapper re-evaluates target speed immediately when running in AUTO mode.
+	snap := loop.SetMapper(ctx, LinearMapper{MinHR: 100, MaxHR: 140, MinSpeed: 20, MaxSpeed: 100})
+	if snap.TargetSpeed != 100 || snap.AppliedSpeed != 100 {
+		t.Fatalf("SetMapper() got target=%d applied=%d, want 100/100", snap.TargetSpeed, snap.AppliedSpeed)
+	}
+
+	// SetFan switches fan and applies current target speed immediately.
+	snap = loop.SetFan(ctx, fan2)
+	if snap.AppliedSpeed != 100 || len(fan2.speeds) != 1 || fan2.speeds[0] != 100 {
+		t.Fatalf("SetFan() got %+v (fan2=%v)", snap, fan2.speeds)
+	}
+
+	// SetWindowConfig clamps out-of-range percentile values.
+	if s := loop.SetWindowConfig(ctx, 60, 0); s.Percentile != 80 {
+		t.Fatalf("SetWindowConfig(0) percentile = %d, want 80", s.Percentile)
+	}
+	if s := loop.SetWindowConfig(ctx, 60, 150); s.Percentile != 100 {
+		t.Fatalf("SetWindowConfig(150) percentile = %d, want 100", s.Percentile)
+	}
+}

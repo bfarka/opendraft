@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/bfarka/opendraft/internal/hr/ant"
 	"github.com/bfarka/opendraft/internal/hr/ble"
 	"github.com/bfarka/opendraft/internal/hr/multi"
+	"github.com/bfarka/opendraft/internal/logging"
 	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/tui"
 	"github.com/bfarka/opendraft/internal/version"
@@ -74,6 +76,10 @@ func run(args []string) error {
 	}
 	if *debugHRFlag {
 		return runDebugHR()
+	}
+
+	if *headlessFlag {
+		logging.EnableStderr(slog.LevelInfo)
 	}
 
 	cfgPath := *cfgPathFlag

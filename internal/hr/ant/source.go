@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/logging"
 )
 
 // Source implements domain.HeartRateSource for ANT+ USB sticks.
@@ -37,8 +38,10 @@ func (s *Source) Close() error {
 func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
 	frames, cancelScan, err := s.radio.subscribeScan(ctx)
 	if err != nil {
+		logging.Warn("ant HR scan failed", "err", err)
 		return nil, err
 	}
+	logging.Info("ant HR scan started")
 
 	out := make(chan domain.HRDevice, 16)
 	go func() {
@@ -74,6 +77,7 @@ func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
 				RSSI:      rssi,
 				Transport: "ant",
 			}
+			logging.Info("ant HR device discovered", "device_id", dev.ID, "name", dev.Name, "rssi", dev.RSSI)
 			select {
 			case out <- dev:
 			case <-ctx.Done():
@@ -94,11 +98,14 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 
 	frames, cancelCh, err := s.radio.openChannel(ctx, hrChannel, uint16(num), hrmDeviceType, hrmChannelPeriod)
 	if err != nil {
+		logging.Error("ant HR connect failed", "device_id", deviceID, "err", err)
 		return nil, err
 	}
+	logging.Info("ant HR connected", "device_id", deviceID)
 
 	out := make(chan domain.HRReading, 32)
 	go func() {
+		defer logging.Info("ant HR stream closed", "device_id", deviceID)
 		defer close(out)
 		defer cancelCh()
 
