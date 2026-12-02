@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.9.0](https://github.com/bfarka/opendraft/compare/v1.8.0...v1.9.0) (2026-12-02)
+
+
+### Features
+
+* **ci:** add test results, coverage reporting, and golangci-lint ([d7c8ac4](https://github.com/bfarka/opendraft/commit/d7c8ac49dc0a538805fe243db6e353a41c8e845d))
+
+
+### Bug Fixes
+
+* **ci:** keep test job check name and avoid duplicate test run ([80e6e6d](https://github.com/bfarka/opendraft/commit/80e6e6d605d98d7cb8a7cffb894920bedeb3be66))
+
 ## [1.8.0](https://github.com/bfarka/opendraft/compare/v1.7.1...v1.8.0) (2026-12-02)
 
 
