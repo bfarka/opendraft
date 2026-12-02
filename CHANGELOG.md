@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.1](https://github.com/bfarka/opendraft/compare/v1.12.0...v1.12.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **ble:** harden BlueZ connection, add headless agent and container logging ([6f343be](https://github.com/bfarka/opendraft/commit/6f343be4efba187a642eb8ad6158dd8dae0a39fe))
+* **ble:** harden BlueZ connection, add headless agent and container logging ([8a1a5d6](https://github.com/bfarka/opendraft/commit/8a1a5d6930a4fc5e4dfbec089d2a7a51203fda35))
+
 ## [1.12.0](https://github.com/bfarka/opendraft/compare/v1.11.0...v1.12.0) (2026-12-02)
 
 
