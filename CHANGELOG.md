@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.9.1](https://github.com/bfarka/opendraft/compare/v1.9.0...v1.9.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **release:** publish Linux binaries on release ([ae46a28](https://github.com/bfarka/opendraft/commit/ae46a2806aece0f283c1a00bfbc144465067ca22))
+* **release:** publish Linux binaries on release ([521ccfe](https://github.com/bfarka/opendraft/commit/521ccfe318cf046dfe6efb358e101bd9b4340b85))
+
 ## [1.9.0](https://github.com/bfarka/opendraft/compare/v1.8.0...v1.9.0) (2026-12-02)
 
 
