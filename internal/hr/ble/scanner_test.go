@@ -74,10 +74,23 @@ func TestEmitConnectedRegistersAddressesAndDeduplicates(t *testing.T) {
 	}
 }
 
+func mustTestAddress(t *testing.T, uuidStr, macStr string) bluetooth.Address {
+	t.Helper()
+	var addr bluetooth.Address
+	addr.Set(uuidStr)
+	if addr != (bluetooth.Address{}) {
+		return addr
+	}
+	addr.Set(macStr)
+	if addr == (bluetooth.Address{}) {
+		t.Fatalf("failed to set bluetooth address from %q or %q", uuidStr, macStr)
+	}
+	return addr
+}
+
 func TestHandleDisconnectClosesMatchingActiveStream(t *testing.T) {
-	var addr1, addr2 bluetooth.Address
-	addr1.Set("dba1e49d-4fb3-4187-e610-77b59cc93f5d")
-	addr2.Set("a49579d0-110b-571b-48e5-e5aff9942f15")
+	addr1 := mustTestAddress(t, "dba1e49d-4fb3-4187-e610-77b59cc93f5d", "11:22:33:44:55:66")
+	addr2 := mustTestAddress(t, "a49579d0-110b-571b-48e5-e5aff9942f15", "aa:bb:cc:dd:ee:ff")
 
 	stream := newHRStream(4)
 	src := &Source{
