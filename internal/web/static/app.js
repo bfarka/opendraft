@@ -96,10 +96,14 @@
   let curveInitialized = false;
   let selectedScanTransport = 'all';
   let selectedWorkoutId = null;
-  const EKG_WINDOW_SAMPLES = 520; // ~4s at 130 Hz
+  const EKG_WINDOW_SECONDS = 2; // 2s window (~260 samples at 130 Hz) for clear beat spacing
   const ekgBuffer = [];
   let ekgSampleRate = 130;
   let ekgDrawScheduled = false;
+
+  function ekgWindowSamples() {
+    return Math.max(2, Math.round(ekgSampleRate * EKG_WINDOW_SECONDS));
+  }
 
   async function postJSON(url, payload) {
     const res = await fetch(url, {
@@ -1115,15 +1119,23 @@
   function drawEKG() {
     const canvas = els.ekgCanvas;
     if (!canvas) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const W = canvas.clientWidth || 960;
+    const H = canvas.clientHeight || 180;
+    const targetW = Math.round(W * dpr);
+    const targetH = Math.round(H * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     const ctx = canvas.getContext('2d');
-    const W = canvas.width;
-    const H = canvas.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
     // Subtle ECG grid
     ctx.strokeStyle = 'rgba(45, 212, 191, 0.10)';
     ctx.lineWidth = 1;
-    const step = 40;
+    const step = 36;
     for (let x = step; x < W; x += step) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -1149,13 +1161,14 @@
     const pad = span * 0.12;
     const lo = minV - pad;
     const hi = maxV + pad;
+    const windowSamples = ekgWindowSamples();
 
     ctx.strokeStyle = '#34d399';
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     ctx.beginPath();
     for (let i = 0; i < ekgBuffer.length; i++) {
-      const x = (i / (EKG_WINDOW_SAMPLES - 1)) * W;
+      const x = (i / (windowSamples - 1)) * W;
       const y = H - ((ekgBuffer[i] - lo) / (hi - lo)) * H;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
@@ -1167,6 +1180,12 @@
     }
   }
 
+  window.addEventListener('resize', () => {
+    if (els.ekgCard && !els.ekgCard.hidden) {
+      scheduleEKGDraw();
+    }
+  });
+
   const ekgES = new EventSource('/api/ekg');
   ekgES.addEventListener('ekg', (ev) => {
     try {
@@ -1176,8 +1195,9 @@
         for (let i = 0; i < pkt.samples.length; i++) {
           ekgBuffer.push(pkt.samples[i]);
         }
-        if (ekgBuffer.length > EKG_WINDOW_SAMPLES) {
-          ekgBuffer.splice(0, ekgBuffer.length - EKG_WINDOW_SAMPLES);
+        const windowSamples = ekgWindowSamples();
+        if (ekgBuffer.length > windowSamples) {
+          ekgBuffer.splice(0, ekgBuffer.length - windowSamples);
         }
         if (els.ekgCard && els.ekgCard.hidden) {
           els.ekgCard.hidden = false;
