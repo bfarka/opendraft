@@ -1,0 +1,181 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('opendraft WebUI', () => {
+  let consoleErrors = [];
+  let pageErrors = [];
+  let allowBadRequestConsole = false;
+
+  test.beforeEach(async ({ page }) => {
+    consoleErrors = [];
+    pageErrors = [];
+    allowBadRequestConsole = false;
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        if (allowBadRequestConsole && msg.text().includes('status of 400')) {
+          return;
+        }
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto('/');
+    await expect(page.locator('#conn-badge')).toHaveText('Live');
+  });
+
+  test.afterEach(() => {
+    expect(pageErrors, 'unexpected uncaught page errors').toEqual([]);
+    expect(consoleErrors, 'unexpected console.error messages').toEqual([]);
+  });
+
+  test('renders live SSE state, mock devices, version, and SVG charts', async ({ page }) => {
+    await expect(page).toHaveTitle(/opendraft/);
+    await expect(page.locator('#app-version')).not.toBeEmpty();
+
+    await expect(page.locator('#hr-conn-badge')).toHaveText('Connected');
+    await expect(page.locator('#hr-device-name')).not.toHaveText('None selected');
+    await expect(page.locator('#fan-device-name')).not.toHaveText('None selected');
+
+    // Mock HR emits BPM readings via SSE
+    await expect(page.locator('#live-bpm')).toHaveText(/^\d+$/);
+    await expect(page.locator('#eff-bpm')).toHaveText(/^\d+$/);
+
+    // Charts should render SVG geometry
+    await expect(page.locator('#history-svg path')).toHaveCount(1);
+    await expect(page.locator('#curve-svg path')).toHaveCount(2);
+  });
+
+  test('toggles fan running state with Start/Stop button', async ({ page }) => {
+    const toggleBtn = page.locator('#toggle-run-btn');
+    const runBadge = page.locator('#run-badge');
+
+    const initialRunning = (await runBadge.textContent()) === 'RUNNING';
+    if (initialRunning) {
+      await toggleBtn.click();
+      await expect(runBadge).toHaveText('STOPPED');
+      await expect(toggleBtn).toHaveText('Start Fan');
+    }
+
+    await toggleBtn.click();
+    await expect(runBadge).toHaveText('RUNNING');
+    await expect(toggleBtn).toHaveText('Stop Fan');
+
+    await toggleBtn.click();
+    await expect(runBadge).toHaveText('STOPPED');
+    await expect(toggleBtn).toHaveText('Start Fan');
+  });
+
+  test('switches between Auto and Manual modes and adjusts manual speed', async ({ page }) => {
+    const modeBadge = page.locator('#mode-badge');
+    const autoBtn = page.locator('#mode-auto-btn');
+    const manualBtn = page.locator('#mode-manual-btn');
+
+    await manualBtn.click();
+    await expect(modeBadge).toHaveText('MANUAL');
+    await expect(manualBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(autoBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Set manual speed to 40% via slider change event
+    const slider = page.locator('#manual-slider');
+    await slider.fill('40');
+    await slider.dispatchEvent('change');
+    await expect(page.locator('#target-speed')).toHaveText('40%');
+    await expect(page.locator('#manual-slider-val')).toHaveText('40%');
+
+    // Step +10% and -10%
+    await page.locator('#speed-up-btn').click();
+    await expect(page.locator('#target-speed')).toHaveText('50%');
+
+    await page.locator('#speed-down-btn').click();
+    await expect(page.locator('#target-speed')).toHaveText('40%');
+
+    // Return to AUTO mode
+    await autoBtn.click();
+    await expect(modeBadge).toHaveText('AUTO');
+    await expect(autoBtn).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('saves curve & window settings and persists across reload', async ({ page }) => {
+    await page.locator('#cfg-min-hr').fill('115');
+    await page.locator('#cfg-min-speed').fill('20');
+    await page.locator('#cfg-max-hr').fill('175');
+    await page.locator('#cfg-max-speed').fill('95');
+    await page.locator('#cfg-window').fill('90');
+    await page.locator('#cfg-percentile').fill('75');
+
+    await page.locator('#curve-form button[type="submit"]').click();
+    await expect(page.locator('#save-status')).toHaveText('Saved');
+    await expect(page.locator('#history-meta')).toHaveText('90s window');
+
+    // Reload and verify persistence from temp config file
+    await page.reload();
+    await expect(page.locator('#conn-badge')).toHaveText('Live');
+    await expect(page.locator('#cfg-min-hr')).toHaveValue('115');
+    await expect(page.locator('#cfg-min-speed')).toHaveValue('20');
+    await expect(page.locator('#cfg-max-hr')).toHaveValue('175');
+    await expect(page.locator('#cfg-max-speed')).toHaveValue('95');
+    await expect(page.locator('#cfg-window')).toHaveValue('90');
+    await expect(page.locator('#cfg-percentile')).toHaveValue('75');
+  });
+
+  test('validates and saves curve via Thresholds modal dialog', async ({ page }) => {
+    allowBadRequestConsole = true;
+    await page.locator('#open-thresholds-btn').click();
+    const dialog = page.locator('#thresholds-dialog');
+    await expect(dialog).toBeVisible();
+
+    // Invalid: min_hr >= max_hr
+    await page.locator('#dlg-min-hr').fill('180');
+    await page.locator('#dlg-max-hr').fill('160');
+    await page.locator('#save-thresholds-btn').click();
+    await expect(page.locator('#dlg-error')).not.toBeEmpty();
+    await expect(dialog).toBeVisible();
+
+    // Valid values
+    await page.locator('#dlg-min-hr').fill('120');
+    await page.locator('#dlg-min-speed').fill('15');
+    await page.locator('#dlg-max-hr').fill('180');
+    await page.locator('#dlg-max-speed').fill('100');
+    await page.locator('#dlg-window').fill('120');
+    await page.locator('#dlg-percentile').fill('80');
+    await page.locator('#save-thresholds-btn').click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('#cfg-min-hr')).toHaveValue('120');
+    await expect(page.locator('#history-meta')).toHaveText('120s window');
+  });
+
+  test('opens Device Discovery modal, scans mock devices, and closes cleanly', async ({ page }) => {
+    await page.locator('#open-devices-btn').click();
+    const dialog = page.locator('#devices-dialog');
+    await expect(dialog).toBeVisible();
+
+    // Trigger scan if not already auto-started
+    const scanBtn = page.locator('#scan-devices-btn');
+    if (await scanBtn.isEnabled()) {
+      await scanBtn.click();
+    }
+
+    // Mock HR and Shelly devices should appear
+    await expect(page.locator('#disc-hr-list .discovery-item')).toHaveCount(1);
+    await expect(page.locator('#disc-fan-list .discovery-item')).toHaveCount(1);
+
+    await page.locator('#close-devices-btn').click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test('has no horizontal overflow on desktop and mobile viewports', async ({ page }) => {
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      );
+      expect(overflow, `horizontal overflow at ${viewport.width}x${viewport.height}`).toBe(false);
+    }
+  });
+});
