@@ -940,7 +940,10 @@
       `Duration ${formatDuration(sum.duration_s)}`,
       `${sum.sample_count || 0} samples`,
     ];
-    if (hdr.hr_device?.name) metaParts.push(hdr.hr_device.name);
+    if (hdr.hr_device?.name) {
+      const bat = hdr.hr_device.battery_pct != null ? ` (Battery ${hdr.hr_device.battery_pct}%)` : '';
+      metaParts.push(`${hdr.hr_device.name}${bat}`);
+    }
     if (hdr.fan_device?.name) metaParts.push(hdr.fan_device.name);
     els.workoutDetailMeta.textContent = metaParts.join(' · ');
 
@@ -995,15 +998,23 @@
 
     const hrs = samples.map((s) => (s.metrics && s.metrics.hr_bpm) || 0);
     const fans = samples.map((s) => (s.metrics && s.metrics.fan_applied_pct) || 0);
+    const powers = samples.map((s) => (s.metrics && s.metrics.power_w) || 0);
+    const cadences = samples.map((s) => (s.metrics && s.metrics.cadence_rpm) || 0);
     const validHrs = hrs.filter((v) => v > 0);
+    const validPowers = powers.filter((v) => v > 0);
+    const validCadences = cadences.filter((v) => v > 0);
     const minHR = validHrs.length ? Math.max(40, Math.min(...validHrs) - 10) : 60;
     const maxHR = validHrs.length ? Math.min(230, Math.max(...validHrs) + 10) : 180;
     const hrRange = Math.max(10, maxHR - minHR);
+    const maxPower = validPowers.length ? Math.max(100, Math.ceil(Math.max(...validPowers) / 50) * 50) : 400;
+    const maxCadence = validCadences.length ? Math.max(100, Math.ceil(Math.max(...validCadences) / 20) * 20) : 120;
 
     const maxElapsed = Math.max(1, samples[samples.length - 1].elapsed_s || samples.length - 1);
     const xOf = (s) => pad.l + ((s.elapsed_s || 0) / maxElapsed) * pw;
     const yHR = (bpm) => pad.t + ph - ((Math.max(minHR, Math.min(maxHR, bpm)) - minHR) / hrRange) * ph;
     const yFan = (pct) => pad.t + ph - (Math.max(0, Math.min(100, pct)) / 100) * ph;
+    const yPower = (w) => pad.t + ph - (Math.max(0, Math.min(maxPower, w)) / maxPower) * ph;
+    const yCadence = (rpm) => pad.t + ph - (Math.max(0, Math.min(maxCadence, rpm)) / maxCadence) * ph;
 
     const grid = [0, 50, 100].map((pct) => {
       const y = yFan(pct).toFixed(1);
@@ -1015,25 +1026,45 @@
 
     const fanPath = samples.map((s, i) => `${i === 0 ? 'M' : 'L'}${xOf(s).toFixed(1)},${yFan(fans[i]).toFixed(1)}`).join(' ');
 
-    const hrSegments = [];
-    let cur = [];
-    for (let i = 0; i < samples.length; i++) {
-      if (hrs[i] > 0) {
-        cur.push([xOf(samples[i]), yHR(hrs[i])]);
-      } else if (cur.length > 0) {
-        hrSegments.push(cur);
-        cur = [];
+    const buildSegmentedPaths = (vals, yFn, color, width) => {
+      const segs = [];
+      let seg = [];
+      for (let i = 0; i < samples.length; i++) {
+        if (vals[i] > 0) {
+          seg.push([xOf(samples[i]), yFn(vals[i])]);
+        } else if (seg.length > 0) {
+          segs.push(seg);
+          seg = [];
+        }
       }
-    }
-    if (cur.length > 0) hrSegments.push(cur);
+      if (seg.length > 0) segs.push(seg);
+      return segs.map((pts) => {
+        const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+        return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" />`;
+      }).join('');
+    };
 
-    const hrPaths = hrSegments.map((pts) => {
-      const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-      return `<path d="${d}" fill="none" stroke="var(--err)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`;
+    const hrPaths = buildSegmentedPaths(hrs, yHR, 'var(--err)', '2.2');
+    const powerPaths = validPowers.length ? buildSegmentedPaths(powers, yPower, 'var(--warn)', '1.8') : '';
+    const cadencePaths = validCadences.length ? buildSegmentedPaths(cadences, yCadence, 'var(--ok)', '1.6') : '';
+
+    const legendItems = [
+      { label: 'HR (bpm)', color: 'var(--err)' },
+      { label: 'Fan (%)', color: 'var(--brand)' },
+    ];
+    if (validPowers.length) legendItems.push({ label: `Power (0–${maxPower}W)`, color: 'var(--warn)' });
+    if (validCadences.length) legendItems.push({ label: `Cadence (0–${maxCadence}rpm)`, color: 'var(--ok)' });
+    const legend = legendItems.map((it, idx) => {
+      const lx = pad.l + idx * 125;
+      return `<rect x="${lx}" y="3" width="10" height="3" rx="1.5" fill="${it.color}" />
+              <text x="${lx + 14}" y="8" fill="var(--muted)" font-size="10">${it.label}</text>`;
     }).join('');
 
     svg.innerHTML = `${grid}
+      ${legend}
       <path d="${fanPath}" fill="none" stroke="var(--brand)" stroke-width="2" opacity="0.85" stroke-linejoin="round" />
+      ${powerPaths}
+      ${cadencePaths}
       ${hrPaths}
       <text x="${pad.l}" y="${H - 6}" fill="var(--muted)" font-size="11">0:00</text>
       <text x="${W - pad.r}" y="${H - 6}" text-anchor="end" fill="var(--muted)" font-size="11">${formatDuration(maxElapsed)}</text>`;
