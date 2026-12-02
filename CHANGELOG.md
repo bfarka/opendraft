@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.0](https://github.com/bfarka/opendraft/compare/v1.12.1...v1.13.0) (2026-12-02)
+
+
+### Features
+
+* **web:** rolling power & cadence charts, bridge HR chart gaps ([3b8ca47](https://github.com/bfarka/opendraft/commit/3b8ca471464927608874c069fce0504c935a229d))
+* **web:** rolling power & cadence charts, fix HR chart gaps ([124cd48](https://github.com/bfarka/opendraft/commit/124cd4831ecb66ddb5992fdeda5350a09ba87551))
+
 ## [1.12.1](https://github.com/bfarka/opendraft/compare/v1.12.0...v1.12.1) (2026-12-02)
 
 
