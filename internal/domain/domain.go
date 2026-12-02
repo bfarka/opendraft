@@ -59,3 +59,28 @@ type LeadingEdgeConfigurer interface {
 type SpeedMapper interface {
 	Map(bpm uint8) int
 }
+
+// TrainerDevice represents a discovered smart trainer or power meter (e.g. ANT+ FE-C / Bike Power).
+type TrainerDevice struct {
+	ID         string
+	Name       string
+	RSSI       int16
+	Transport  string // "ant", etc.
+	DeviceType string // "fec" or "power"
+}
+
+// TrainerReading represents a live power and cadence measurement from a smart trainer.
+type TrainerReading struct {
+	PowerWatts int
+	CadenceRPM int
+	HasPower   bool
+	HasCadence bool
+	Timestamp  time.Time
+}
+
+// TrainerSource discovers and streams live power and cadence measurements from smart trainers.
+type TrainerSource interface {
+	Scan(ctx context.Context) (<-chan TrainerDevice, error)
+	Connect(ctx context.Context, deviceID string) (<-chan TrainerReading, error)
+	Close() error
+}

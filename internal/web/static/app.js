@@ -22,7 +22,10 @@
     liveBpm: $('live-bpm'),
     effBpm: $('eff-bpm'),
     effLabel: $('eff-label'),
+    livePower: $('live-power'),
+    liveCadence: $('live-cadence'),
     hrDeviceName: $('hr-device-name'),
+    trainerDeviceName: $('trainer-device-name'),
     fanDeviceName: $('fan-device-name'),
     lastHrAge: $('last-hr-age'),
     historyMeta: $('history-meta'),
@@ -59,8 +62,10 @@
     scanStatusText: $('scan-status-text'),
     devicesError: $('devices-error'),
     discHrBadge: $('disc-hr-badge'),
+    discTrainerBadge: $('disc-trainer-badge'),
     discFanBadge: $('disc-fan-badge'),
     discHrList: $('disc-hr-list'),
+    discTrainerList: $('disc-trainer-list'),
     discFanList: $('disc-fan-list'),
     tabLiveBtn: $('tab-live-btn'),
     tabWorkoutsBtn: $('tab-workouts-btn'),
@@ -183,6 +188,16 @@
     }
     if (els.hrReconnectBtn) {
       els.hrReconnectBtn.hidden = !(st.hr_device && !st.hr_connected);
+    }
+
+    if (els.livePower) {
+      els.livePower.textContent = st.trainer_connected ? String(st.power_watts || 0) : '--';
+    }
+    if (els.liveCadence) {
+      els.liveCadence.textContent = st.trainer_connected ? String(st.cadence_rpm || 0) : '--';
+    }
+    if (els.trainerDeviceName) {
+      els.trainerDeviceName.textContent = st.trainer_device ? (st.trainer_device.name || st.trainer_device.id) : 'None selected';
     }
 
     if (st.fan_device) {
@@ -455,8 +470,9 @@
   function renderDiscovery(st) {
     const disc = st.discovery || {};
     const bleScanning = Boolean(disc.ble_scanning);
+    const trainerScanning = Boolean(disc.trainer_scanning);
     const fanScanning = Boolean(disc.fan_scanning);
-    const anyScanning = bleScanning || fanScanning;
+    const anyScanning = bleScanning || trainerScanning || fanScanning;
 
     els.scanDevicesBtn.disabled = anyScanning;
     els.scanDevicesBtn.textContent = anyScanning ? 'Scanning…' : 'Scan Devices';
@@ -469,6 +485,9 @@
     }
 
     setBadge(els.discHrBadge, bleScanning ? 'Scanning…' : 'Idle', bleScanning ? 'brand' : 'muted');
+    if (els.discTrainerBadge) {
+      setBadge(els.discTrainerBadge, trainerScanning ? 'Scanning…' : 'Idle', trainerScanning ? 'brand' : 'muted');
+    }
     setBadge(els.discFanBadge, fanScanning ? 'Scanning…' : 'Idle', fanScanning ? 'brand' : 'muted');
 
     // HR devices list
@@ -528,6 +547,68 @@
           li.appendChild(btn);
         }
         els.discHrList.appendChild(li);
+      }
+    }
+
+    // Smart Trainers list
+    if (els.discTrainerList) {
+      els.discTrainerList.replaceChildren();
+      const trainers = disc.trainer_devices || [];
+      if (disc.trainer_error) {
+        const li = document.createElement('li');
+        li.className = 'discovery-empty';
+        li.textContent = `ANT+ trainer error: ${disc.trainer_error}`;
+        els.discTrainerList.appendChild(li);
+      } else if (trainers.length === 0) {
+        const li = document.createElement('li');
+        li.className = 'discovery-empty';
+        li.textContent = trainerScanning ? 'Listening for ANT+ FE-C / Power trainers…' : 'No smart trainers found yet.';
+        els.discTrainerList.appendChild(li);
+      } else {
+        for (const dev of trainers) {
+          const li = document.createElement('li');
+          li.className = 'discovery-item';
+
+          const info = document.createElement('div');
+          info.className = 'discovery-item-info';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'discovery-item-name';
+          nameEl.textContent = dev.name || dev.id;
+          const metaEl = document.createElement('span');
+          metaEl.className = 'discovery-item-meta';
+          const typeLabel = dev.device_type ? `[${dev.device_type.toUpperCase()}] ` : '';
+          metaEl.textContent = `${typeLabel}${dev.rssi} dBm`;
+          info.append(nameEl, metaEl);
+          li.appendChild(info);
+
+          const isConnected = Boolean(st.trainer_device && st.trainer_device.id === dev.id && st.trainer_connected);
+          if (isConnected) {
+            const badge = document.createElement('span');
+            badge.className = 'badge badge-ok';
+            badge.textContent = 'Connected';
+            li.appendChild(badge);
+          } else {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-primary btn-sm';
+            btn.textContent = 'Connect';
+            btn.addEventListener('click', async () => {
+              els.devicesError.textContent = '';
+              btn.disabled = true;
+              btn.textContent = 'Connecting…';
+              try {
+                const next = await postJSON('/api/devices/trainer', { id: dev.id });
+                render(next);
+              } catch (err) {
+                els.devicesError.textContent = err.message;
+                btn.disabled = false;
+                btn.textContent = 'Connect';
+              }
+            });
+            li.appendChild(btn);
+          }
+          els.discTrainerList.appendChild(li);
+        }
       }
     }
 
@@ -843,6 +924,10 @@
     ];
     if (stats.power_w) {
       statItems.push(['Avg Power', `${Math.round(stats.power_w.avg)} W`]);
+      statItems.push(['Max Power', `${Math.round(stats.power_w.max)} W`]);
+    }
+    if (stats.cadence_rpm) {
+      statItems.push(['Avg Cadence', `${Math.round(stats.cadence_rpm.avg)} rpm`]);
     }
 
     els.workoutStatsGrid.innerHTML = '';

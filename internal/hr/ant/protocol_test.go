@@ -111,3 +111,89 @@ func TestParseHRBroadcast(t *testing.T) {
 		})
 	}
 }
+
+func TestParseTrainerBroadcast(t *testing.T) {
+	tests := []struct {
+		name       string
+		deviceType byte
+		payload    []byte
+		want       TrainerBroadcast
+		wantErr    bool
+	}{
+		{
+			name:       "FE-C page 25 valid power and cadence",
+			deviceType: fecDeviceType,
+			payload: []byte{
+				0x01,       // channel 1
+				0x19,       // page 25 (Specific Trainer Data)
+				0x05,       // event count
+				92,         // cadence 92 RPM
+				0x00, 0x00, // accumulated power
+				0xFA, 0x00, // instantaneous power 250W (0x0FA)
+				0x00, // flags/status
+			},
+			want: TrainerBroadcast{
+				Channel:    1,
+				Page:       0x19,
+				PowerWatts: 250,
+				CadenceRPM: 92,
+				HasPower:   true,
+				HasCadence: true,
+			},
+		},
+		{
+			name:       "FE-C page 25 invalid cadence and power",
+			deviceType: fecDeviceType,
+			payload:    []byte{0x01, 0x19, 0x01, 0xFF, 0x00, 0x00, 0xFF, 0x0F, 0x00},
+			want: TrainerBroadcast{
+				Channel: 1,
+				Page:    0x19,
+			},
+		},
+		{
+			name:       "Bike Power page 16 standard power-only",
+			deviceType: powerDeviceType,
+			payload: []byte{
+				0x01,       // channel 1
+				0x10,       // page 16 (Standard Power-Only)
+				0x03,       // event count
+				0xFF,       // pedal power
+				88,         // cadence 88 RPM
+				0x00, 0x00, // accumulated power
+				0x34, 0x01, // instantaneous power 308W (0x0134 LE)
+			},
+			want: TrainerBroadcast{
+				Channel:    1,
+				Page:       0x10,
+				PowerWatts: 308,
+				CadenceRPM: 88,
+				HasPower:   true,
+				HasCadence: true,
+			},
+		},
+		{
+			name:       "too short",
+			deviceType: fecDeviceType,
+			payload:    []byte{0x01, 0x19},
+			wantErr:    true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseTrainerBroadcast(tc.payload, tc.deviceType)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("ParseTrainerBroadcast() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

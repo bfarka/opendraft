@@ -18,6 +18,8 @@ type Config struct {
 	HRDeviceName        string `json:"hr_device_name,omitempty"`
 	BLEDeviceID         string `json:"ble_device_id,omitempty"`
 	BLEDeviceName       string `json:"ble_device_name,omitempty"`
+	TrainerDeviceID     string `json:"trainer_device_id,omitempty"`
+	TrainerDeviceName   string `json:"trainer_device_name,omitempty"`
 	FanDeviceID         string `json:"fan_device_id,omitempty"`
 	FanDeviceName       string `json:"fan_device_name,omitempty"`
 	FanHost             string `json:"fan_host,omitempty"`

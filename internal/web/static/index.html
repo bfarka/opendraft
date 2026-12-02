@@ -89,12 +89,24 @@
             <span id="eff-bpm" class="mid-num">--</span>
             <span id="eff-label" class="metric-sub">P80 (0/120s)</span>
           </div>
+          <div>
+            <span id="live-power" class="mid-num">--</span>
+            <span class="metric-sub">Power (W)</span>
+          </div>
+          <div>
+            <span id="live-cadence" class="mid-num">--</span>
+            <span class="metric-sub">Cadence (RPM)</span>
+          </div>
         </div>
 
         <dl class="device-list">
           <div>
             <dt>HR Sensor</dt>
             <dd id="hr-device-name">None selected</dd>
+          </div>
+          <div>
+            <dt>Smart Trainer</dt>
+            <dd id="trainer-device-name">None selected</dd>
           </div>
           <div>
             <dt>Fan Dimmer</dt>
@@ -257,6 +269,14 @@
           <span id="disc-hr-badge" class="badge badge-muted">Idle</span>
         </div>
         <ul id="disc-hr-list" class="discovery-list"></ul>
+      </section>
+
+      <section class="discovery-pane" aria-labelledby="disc-trainer-heading">
+        <div class="discovery-pane-head">
+          <h3 id="disc-trainer-heading">Smart Trainers (ANT+)</h3>
+          <span id="disc-trainer-badge" class="badge badge-muted">Idle</span>
+        </div>
+        <ul id="disc-trainer-list" class="discovery-list"></ul>
       </section>
 
       <section class="discovery-pane" aria-labelledby="disc-fan-heading">
