@@ -104,3 +104,34 @@ func TestHRWindowZeroAllocs(t *testing.T) {
 		t.Fatalf("expected 0 allocs per Add+Percentile, got %v", allocs)
 	}
 }
+
+func TestHRWindowSameSecondJitterBackfill(t *testing.T) {
+	base := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	w := NewHRWindow(5)
+
+	// Simulate a 1 Hz sensor straddling whole-second boundaries:
+	// t=0.99s (sec 0), t=2.01s (sec 2, leaves sec 1 empty), t=2.99s (sec 2 again).
+	w.Add(100, base.Add(990*time.Millisecond))
+	w.Add(101, base.Add(2010*time.Millisecond))
+	w.Add(102, base.Add(2990*time.Millisecond))
+
+	if w.Count() != 3 {
+		t.Fatalf("Count() = %d, want 3 (no sample overwritten)", w.Count())
+	}
+	got := w.History(nil)
+	want := []uint8{0, 0, 100, 101, 102}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("History() = %v, want %v", got, want)
+	}
+
+	// If the previous slot is already occupied, same-second update overwrites head as before.
+	w.Add(103, base.Add(2995*time.Millisecond))
+	if w.Count() != 3 {
+		t.Fatalf("Count() after occupied-prev overwrite = %d, want 3", w.Count())
+	}
+	got = w.History(nil)
+	want = []uint8{0, 0, 100, 101, 103}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("History() after overwrite = %v, want %v", got, want)
+	}
+}
