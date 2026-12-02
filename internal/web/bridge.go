@@ -13,6 +13,7 @@ import (
 	"github.com/bfarka/opendraft/internal/domain"
 	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
+	"github.com/bfarka/opendraft/internal/workout"
 )
 
 // CurveConfig holds the editable HR-to-fan curve and rolling window parameters.
@@ -65,28 +66,30 @@ type FanFactory func(dev domain.FanDevice) domain.FanController
 
 // State is the JSON-serializable snapshot exposed by the WebUI API and SSE stream.
 type State struct {
-	Version       string           `json:"version"`
-	Running       bool             `json:"running"`
-	Mode          string           `json:"mode"`
-	BPM           uint8            `json:"bpm"`
-	EffectiveBPM  uint8            `json:"effective_bpm"`
-	WindowCount   int              `json:"window_count"`
-	WindowSeconds int              `json:"window_seconds"`
-	Percentile    int              `json:"percentile"`
-	TargetSpeed   int              `json:"target_speed"`
-	AppliedSpeed  int              `json:"applied_speed"`
-	HRConnected   bool             `json:"hr_connected"`
-	LastHRAt      *time.Time       `json:"last_hr_at,omitempty"`
-	LastErr       string           `json:"last_err,omitempty"`
-	History       []int            `json:"history"`
-	Curve         CurveConfig      `json:"curve"`
-	HRDevice      *DeviceInfo      `json:"hr_device,omitempty"`
-	FanDevice     *DeviceInfo      `json:"fan_device,omitempty"`
-	Discovery     DiscoveryState   `json:"discovery"`
-	Telemetry     telemetry.Status `json:"telemetry"`
-	StatusMsg     string           `json:"status_msg,omitempty"`
-	ErrMsg        string           `json:"err_msg,omitempty"`
-	UpdatedAt     time.Time        `json:"updated_at"`
+	Version             string           `json:"version"`
+	Running             bool             `json:"running"`
+	Mode                string           `json:"mode"`
+	BPM                 uint8            `json:"bpm"`
+	EffectiveBPM        uint8            `json:"effective_bpm"`
+	WindowCount         int              `json:"window_count"`
+	WindowSeconds       int              `json:"window_seconds"`
+	Percentile          int              `json:"percentile"`
+	TargetSpeed         int              `json:"target_speed"`
+	AppliedSpeed        int              `json:"applied_speed"`
+	HRConnected         bool             `json:"hr_connected"`
+	LastHRAt            *time.Time       `json:"last_hr_at,omitempty"`
+	LastErr             string           `json:"last_err,omitempty"`
+	History             []int            `json:"history"`
+	Curve               CurveConfig      `json:"curve"`
+	HRDevice            *DeviceInfo      `json:"hr_device,omitempty"`
+	FanDevice           *DeviceInfo      `json:"fan_device,omitempty"`
+	Discovery           DiscoveryState   `json:"discovery"`
+	Telemetry           telemetry.Status `json:"telemetry"`
+	StatusMsg           string           `json:"status_msg,omitempty"`
+	ErrMsg              string           `json:"err_msg,omitempty"`
+	RecordingWorkoutID  string           `json:"recording_workout_id,omitempty"`
+	RecordingElapsedSec int              `json:"recording_elapsed_s,omitempty"`
+	UpdatedAt           time.Time        `json:"updated_at"`
 }
 
 // Bridge coordinates thread-safe state access and control actions between the app and HTTP server.
@@ -115,6 +118,8 @@ type Bridge struct {
 	hrStreamGen    uint64
 	statusMsg      string
 	errMsg         string
+	workoutStore   *workout.Store
+	workoutRec     *workout.Recorder
 	subs           map[chan State]struct{}
 }
 
@@ -137,6 +142,7 @@ func (b *Bridge) SetLoop(loop *control.Loop) {
 	b.mu.Lock()
 	b.loop = loop
 	b.mu.Unlock()
+	b.syncWorkout()
 	b.Notify()
 }
 
@@ -181,6 +187,77 @@ func (b *Bridge) SetTelemetryEnabled(enabled bool) (State, error) {
 	st := b.Snapshot()
 	b.Notify()
 	return st, nil
+}
+
+// SetWorkout attaches a workout.Store and workout.Recorder to the bridge.
+func (b *Bridge) SetWorkout(store *workout.Store, rec *workout.Recorder) {
+	b.mu.Lock()
+	b.workoutStore = store
+	b.workoutRec = rec
+	b.mu.Unlock()
+	if rec != nil {
+		rec.SetStateProvider(b.workoutState)
+	}
+}
+
+// WorkoutStore returns the attached workout.Store, if any.
+func (b *Bridge) WorkoutStore() *workout.Store {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.workoutStore
+}
+
+func (b *Bridge) workoutState() (control.Snapshot, workout.SessionMeta) {
+	b.mu.RLock()
+	loop := b.loop
+	cfg := b.cfg
+	hrDev := b.hrDev
+	fanDev := b.fanDev
+	b.mu.RUnlock()
+
+	var snap control.Snapshot
+	if loop != nil {
+		snap = loop.State()
+	}
+
+	meta := workout.SessionMeta{
+		AppVersion: version.String(),
+		Curve: &workout.CurveMeta{
+			MinHR:         cfg.MinHR,
+			MaxHR:         cfg.MaxHR,
+			MinSpeed:      cfg.MinSpeed,
+			MaxSpeed:      cfg.MaxSpeed,
+			WindowSeconds: cfg.WindowSeconds,
+			Percentile:    cfg.Percentile,
+		},
+	}
+	if hrDev != nil {
+		meta.HRDevice = &workout.DeviceMeta{ID: hrDev.ID, Name: hrDev.Name}
+	}
+	if fanDev != nil {
+		host := fanDev.IP
+		if host != "" && fanDev.Port > 0 && fanDev.Port != 80 {
+			host = net.JoinHostPort(host, strconv.Itoa(fanDev.Port))
+		}
+		meta.FanDevice = &workout.DeviceMeta{
+			ID:    fanDev.ID,
+			Name:  fanDev.Name,
+			Host:  host,
+			Model: fanDev.Model,
+		}
+	}
+	return snap, meta
+}
+
+func (b *Bridge) syncWorkout() {
+	b.mu.RLock()
+	rec := b.workoutRec
+	b.mu.RUnlock()
+	if rec == nil {
+		return
+	}
+	snap, meta := b.workoutState()
+	_ = rec.Sync(snap, meta)
 }
 
 // SetDevices updates the active HR and fan device metadata and notifies subscribers.
@@ -233,6 +310,7 @@ func (b *Bridge) Snapshot() State {
 	cfg := b.cfg
 	hrDev := b.hrDev
 	fanDev := b.fanDev
+	workoutRec := b.workoutRec
 	statusMsg := b.statusMsg
 	errMsg := b.errMsg
 	bleScanning := b.bleScanning
@@ -338,6 +416,12 @@ func (b *Bridge) Snapshot() State {
 	if tel != nil {
 		s.Telemetry = tel.Status()
 	}
+	if workoutRec != nil {
+		if active, ok := workoutRec.Active(); ok {
+			s.RecordingWorkoutID = active.ID
+			s.RecordingElapsedSec = active.ElapsedSec
+		}
+	}
 	return s
 }
 
@@ -361,6 +445,7 @@ func (b *Bridge) Subscribe() (<-chan State, func()) {
 
 // Notify broadcasts the latest State to all active SSE subscribers without blocking.
 func (b *Bridge) Notify() {
+	b.syncWorkout()
 	b.mu.RLock()
 	hasSubs := len(b.subs) > 0
 	b.mu.RUnlock()
@@ -390,6 +475,7 @@ func (b *Bridge) Start() State {
 	if loop != nil {
 		loop.Start(ctx)
 	}
+	b.syncWorkout()
 	b.Notify()
 	return b.Snapshot()
 }
@@ -404,6 +490,7 @@ func (b *Bridge) Stop() State {
 	if loop != nil {
 		loop.Stop(ctx)
 	}
+	b.syncWorkout()
 	b.Notify()
 	return b.Snapshot()
 }

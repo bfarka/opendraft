@@ -112,6 +112,8 @@ func (m Model) handleDashboardClick(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.loop.Start(m.ctx)
 			}
+			m.syncWorkout()
+			m.notifyWeb()
 		} else if msg.X >= 25 && msg.X <= 48 {
 			m.view = viewDiscovery
 			m.statusMsg = "Scanning for BLE HR monitors and Shelly Dimmers..."
@@ -131,6 +133,7 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
 		m.loop.Stop(m.ctx)
+		m.syncWorkout()
 		if m.fanCtrl != nil {
 			_ = m.fanCtrl.Off(m.ctx)
 		}
@@ -150,6 +153,7 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.loop.Start(m.ctx)
 		}
+		m.syncWorkout()
 		m.notifyWeb()
 
 	case "c":

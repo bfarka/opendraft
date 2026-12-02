@@ -25,6 +25,7 @@ import (
 	"github.com/bfarka/opendraft/internal/tui"
 	"github.com/bfarka/opendraft/internal/version"
 	"github.com/bfarka/opendraft/internal/web"
+	"github.com/bfarka/opendraft/internal/workout"
 )
 
 func main() {
@@ -96,6 +97,14 @@ func run(args []string) error {
 		cfg.OTELIntervalSeconds = *otelIntervalFlag
 	}
 
+	workoutsDir, err := config.ResolveWorkoutsDir(cfg)
+	if err != nil {
+		return err
+	}
+	workoutStore := workout.NewStore(workoutsDir)
+	workoutRec := workout.NewRecorder(workoutStore)
+	defer workoutRec.Close()
+
 	webAddr, err := resolveWebAddr(cfg.WebPort, *webAddrFlag, webAddrSet, *webPortFlag, webPortSet)
 	if err != nil {
 		return err
@@ -165,6 +174,7 @@ func run(args []string) error {
 	if webAddr != "" || *headlessFlag {
 		bridge = web.NewBridge(ctx, nil, cfgPath, cfg)
 		bridge.SetTelemetry(telMgr)
+		bridge.SetWorkout(workoutStore, workoutRec)
 		bridge.SetHardware(hrSource, fanDisc, func(dev domain.FanDevice) domain.FanController {
 			return fanFactory(dev)
 		})
@@ -190,7 +200,8 @@ func run(args []string) error {
 	m := tui.NewModel(ctx, hrSource, fanDisc, fanFactory, cfgPath, cfg).
 		WithWebBridge(bridge).
 		WithWebURL(webURL).
-		WithTelemetry(telMgr)
+		WithTelemetry(telMgr).
+		WithWorkoutRecorder(workoutRec)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx))
 	if bridge != nil {
 		bridge.SetOnDeviceSync(func(hr *domain.HRDevice, fan *domain.FanDevice, c config.Config, fanCtrl domain.FanController) {
@@ -333,8 +344,7 @@ func runHeadless(
 	loop.SetWindowConfig(ctx, cfg.WindowSeconds, cfg.Percentile)
 	bridge.SetLoop(loop)
 	bridge.SetDevices(nil, fanDev)
-	loop.Start(ctx)
-	bridge.Notify()
+	bridge.Start()
 
 	targetHRID := cfg.SavedHRDeviceID()
 	if useMock && targetHRID == "" {
@@ -356,6 +366,7 @@ func runHeadless(
 		case <-ctx.Done():
 			bridge.CancelHRStream()
 			loop.Stop(context.Background())
+			bridge.Notify()
 			if fanCtrl != nil {
 				_ = fanCtrl.Off(context.Background())
 			}

@@ -18,6 +18,11 @@
         </div>
       </div>
       <div class="badges" aria-live="polite">
+        <div class="segmented nav-tabs" role="tablist" aria-label="View">
+          <button id="tab-live-btn" type="button" class="seg-btn" role="tab" aria-selected="true" aria-pressed="true">Live</button>
+          <button id="tab-workouts-btn" type="button" class="seg-btn" role="tab" aria-selected="false" aria-pressed="false">Workouts</button>
+        </div>
+        <span id="rec-badge" class="badge badge-err" hidden>REC</span>
         <span id="conn-badge" class="badge badge-muted">Connecting…</span>
         <span id="run-badge" class="badge badge-muted">STOPPED</span>
         <span id="mode-badge" class="badge badge-muted">AUTO</span>
@@ -29,7 +34,7 @@
 
     <div id="alert-banner" class="alert" role="status" hidden></div>
 
-    <main class="grid">
+    <main id="live-view" class="grid">
       <!-- Fan Output & Controls -->
       <section class="card card-fan" aria-labelledby="fan-heading">
         <div class="card-head">
@@ -158,6 +163,37 @@
         </form>
       </section>
     </main>
+
+    <section id="workouts-view" class="workouts-view" aria-labelledby="workouts-heading" hidden>
+      <section class="card">
+        <div class="card-head">
+          <h2 id="workouts-heading">Recorded Workouts</h2>
+          <button id="refresh-workouts-btn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+        </div>
+        <div id="workouts-empty" class="muted" hidden>No recorded workouts yet. Start the fan for at least 10 seconds to record a workout.</div>
+        <div id="workouts-list" class="workouts-list"></div>
+      </section>
+
+      <section id="workout-detail-card" class="card" aria-labelledby="workout-detail-title" hidden>
+        <div class="card-head">
+          <div>
+            <h2 id="workout-detail-title">Workout Detail</h2>
+            <span id="workout-detail-meta" class="muted"></span>
+          </div>
+          <div class="card-head-actions">
+            <a id="workout-export-jsonl" class="btn btn-ghost btn-sm" download>JSONL</a>
+            <a id="workout-export-csv" class="btn btn-ghost btn-sm" download>CSV</a>
+            <button id="workout-delete-btn" type="button" class="btn btn-ghost btn-sm btn-ghost-danger">Delete</button>
+          </div>
+        </div>
+        <div id="workout-stats-grid" class="workout-stats-grid"></div>
+        <div class="workout-chart-legend muted">
+          <span><span class="legend-dot legend-hr"></span> Heart Rate (BPM)</span>
+          <span><span class="legend-dot legend-fan"></span> Fan Speed (%)</span>
+        </div>
+        <svg id="workout-chart-svg" class="chart-svg chart-svg-tall" viewBox="0 0 640 240" role="img" aria-label="Workout heart rate and fan speed chart"></svg>
+      </section>
+    </section>
   </div>
 
   <dialog id="thresholds-dialog" class="thresholds-dialog" closedby="any" aria-labelledby="thresholds-dialog-title">

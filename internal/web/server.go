@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bfarka/opendraft/internal/control"
+	"github.com/bfarka/opendraft/internal/workout"
 )
 
 //go:embed static/*
@@ -191,6 +193,85 @@ func NewHandler(bridge *Bridge) http.Handler {
 		writeJSON(w, http.StatusOK, st)
 	})
 
+	mux.HandleFunc("GET /api/workouts", func(w http.ResponseWriter, r *http.Request) {
+		store := bridge.WorkoutStore()
+		if store == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"workouts": []workout.WorkoutOverview{}})
+			return
+		}
+		list, err := store.List()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"workouts": list})
+	})
+
+	mux.HandleFunc("GET /api/workouts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		store := bridge.WorkoutStore()
+		if store == nil {
+			writeErr(w, http.StatusNotFound, workout.ErrNotFound.Error())
+			return
+		}
+		detail, err := store.Get(r.PathValue("id"))
+		if err != nil {
+			writeWorkoutErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, detail)
+	})
+
+	mux.HandleFunc("GET /api/workouts/{id}/export", func(w http.ResponseWriter, r *http.Request) {
+		store := bridge.WorkoutStore()
+		if store == nil {
+			writeErr(w, http.StatusNotFound, workout.ErrNotFound.Error())
+			return
+		}
+		id := r.PathValue("id")
+		format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+		if format == "" {
+			format = "jsonl"
+		}
+		switch format {
+		case "jsonl":
+			f, err := store.OpenRaw(id)
+			if err != nil {
+				writeWorkoutErr(w, err)
+				return
+			}
+			defer f.Close()
+			w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", id+".jsonl"))
+			_, _ = io.Copy(w, f)
+		case "csv":
+			detail, err := store.Get(id)
+			if err != nil {
+				writeWorkoutErr(w, err)
+				return
+			}
+			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", id+".csv"))
+			if err := workout.WriteCSV(w, detail); err != nil {
+				return
+			}
+		default:
+			writeErr(w, http.StatusBadRequest, "unsupported export format (expected jsonl or csv)")
+		}
+	})
+
+	mux.HandleFunc("DELETE /api/workouts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		store := bridge.WorkoutStore()
+		if store == nil {
+			writeErr(w, http.StatusNotFound, workout.ErrNotFound.Error())
+			return
+		}
+		if err := store.Delete(r.PathValue("id")); err != nil {
+			writeWorkoutErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	})
+
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(fmt.Sprintf("embed static fs: %v", err))
@@ -260,4 +341,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func writeWorkoutErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, workout.ErrInvalidID):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, workout.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	default:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	}
 }

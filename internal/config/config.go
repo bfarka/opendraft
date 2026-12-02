@@ -33,6 +33,7 @@ type Config struct {
 	OTELEndpoint        string `json:"otel_endpoint,omitempty"`
 	OTELToken           string `json:"otel_token,omitempty"`
 	OTELIntervalSeconds int    `json:"otel_interval_seconds"`
+	WorkoutsDir         string `json:"workouts_dir,omitempty"`
 }
 
 // SavedHRDeviceID returns the persisted HR device ID, falling back to legacy BLEDeviceID.
@@ -100,6 +101,27 @@ func DefaultPath() (string, error) {
 		return "", fmt.Errorf("resolve user home dir: %w", err)
 	}
 	return filepath.Join(home, ".config", "opendraft", "config.json"), nil
+}
+
+// DefaultWorkoutsDir returns the default directory for stored workout JSONL files
+// ($XDG_DATA_HOME/opendraft/workouts or ~/.local/share/opendraft/workouts).
+func DefaultWorkoutsDir() (string, error) {
+	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
+		return filepath.Join(xdg, "opendraft", "workouts"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user home dir: %w", err)
+	}
+	return filepath.Join(home, ".local", "share", "opendraft", "workouts"), nil
+}
+
+// ResolveWorkoutsDir returns cfg.WorkoutsDir when set, or DefaultWorkoutsDir otherwise.
+func ResolveWorkoutsDir(cfg Config) (string, error) {
+	if cfg.WorkoutsDir != "" {
+		return cfg.WorkoutsDir, nil
+	}
+	return DefaultWorkoutsDir()
 }
 
 // Load reads Config from path. If the file does not exist, it returns Default() and nil error.
