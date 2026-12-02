@@ -26,3 +26,4 @@ Use [`_template.md`](_template.md) when adding a new feature (`NNN-short-name.md
 | 014 | Polar H10 EKG Streaming & Session Recording | Implemented | [014-polar-h10-ekg.md](014-polar-h10-ekg.md) |
 | 015 | ANT+ Smart Trainer (Power & Cadence) | Implemented | [015-ant-plus-trainer.md](015-ant-plus-trainer.md) |
 | 016 | BLE Connection Resilience, Headless BlueZ Agent & Container Logging | Implemented | [016-ble-connection-resilience-and-logging.md](016-ble-connection-resilience-and-logging.md) |
+| 017 | Live Power & Cadence Charts | Implemented | [017-power-cadence-charts.md](017-power-cadence-charts.md) |
