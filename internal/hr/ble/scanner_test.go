@@ -90,7 +90,7 @@ func mustTestAddress(t *testing.T, uuidStr, macStr string) bluetooth.Address {
 
 func TestHandleDisconnectClosesMatchingActiveStream(t *testing.T) {
 	addr1 := mustTestAddress(t, "dba1e49d-4fb3-4187-e610-77b59cc93f5d", "11:22:33:44:55:66")
-	addr2 := mustTestAddress(t, "a49579d0-110b-571b-48e5-e5aff9942f15", "aa:bb:cc:dd:ee:ff")
+	addr2 := mustTestAddress(t, "a49579d0-110b-571b-48e5-e5aff9942f15", "22:33:44:55:66:77")
 
 	stream := newHRStream(4)
 	src := &Source{
