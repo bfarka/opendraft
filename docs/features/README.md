@@ -27,3 +27,4 @@ Use [`_template.md`](_template.md) when adding a new feature (`NNN-short-name.md
 | 015 | ANT+ Smart Trainer (Power & Cadence) | Implemented | [015-ant-plus-trainer.md](015-ant-plus-trainer.md) |
 | 016 | BLE Connection Resilience, Headless BlueZ Agent & Container Logging | Implemented | [016-ble-connection-resilience-and-logging.md](016-ble-connection-resilience-and-logging.md) |
 | 017 | Live Power & Cadence Charts | Implemented | [017-power-cadence-charts.md](017-power-cadence-charts.md) |
+| 018 | BLE Sensor Contact & Zero-BPM Filtering | Implemented | [018-ble-sensor-contact-filtering.md](018-ble-sensor-contact-filtering.md) |
