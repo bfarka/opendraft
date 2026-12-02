@@ -150,3 +150,45 @@ func TestMatchDeviceID(t *testing.T) {
 		}
 	}
 }
+
+type fakeEKGSource struct {
+	stubSource
+	ekgCh chan domain.EKGPacket
+}
+
+func (f *fakeEKGSource) EKG() <-chan domain.EKGPacket { return f.ekgCh }
+
+func TestMultiEKGForwarding(t *testing.T) {
+	ekgCh := make(chan domain.EKGPacket, 1)
+	ekgCh <- domain.EKGPacket{SampleRate: 130, SamplesUV: []int32{42}}
+	close(ekgCh)
+
+	ble := &fakeEKGSource{
+		stubSource: stubSource{bpm: 120},
+		ekgCh:      ekgCh,
+	}
+	ant := &stubSource{bpm: 130}
+	m := New(NamedSource{Name: "ble", Source: ble}, NamedSource{Name: "ant", Source: ant})
+
+	// Before any Connect, EKG() returns a closed channel.
+	if _, ok := <-m.EKG(); ok {
+		t.Fatalf("expected closed EKG channel before Connect")
+	}
+
+	ctx := context.Background()
+	if _, err := m.Connect(ctx, "ble:polar-1"); err != nil {
+		t.Fatalf("Connect ble: %v", err)
+	}
+	pkt, ok := <-m.EKG()
+	if !ok || pkt.SampleRate != 130 || len(pkt.SamplesUV) != 1 || pkt.SamplesUV[0] != 42 {
+		t.Fatalf("unexpected forwarded EKG packet: %+v ok=%v", pkt, ok)
+	}
+
+	// Connecting to non-EKG source returns a closed channel.
+	if _, err := m.Connect(ctx, "ant:123"); err != nil {
+		t.Fatalf("Connect ant: %v", err)
+	}
+	if _, ok := <-m.EKG(); ok {
+		t.Fatalf("expected closed EKG channel for non-EKG source")
+	}
+}

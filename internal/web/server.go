@@ -82,6 +82,11 @@ func NewHandler(bridge *Bridge) http.Handler {
 		ch, cancel := bridge.SubscribeEKG()
 		defer cancel()
 
+		if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
+			return
+		}
+		flusher.Flush()
+
 		type ekgPayload struct {
 			TS         int64   `json:"ts"`
 			SensorTSNs uint64  `json:"sensor_ts_ns"`

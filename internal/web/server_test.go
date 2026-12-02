@@ -717,4 +717,33 @@ func TestBridgeEKGStreamAndRecordingState(t *testing.T) {
 	if !st.EKGActive {
 		t.Fatal("expected EKGActive=true after PublishEKG")
 	}
+
+	// Verify GET /api/ekg SSE endpoint streams published EKG packets.
+	h := NewHandler(bridge)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/ekg")
+	if err != nil {
+		t.Fatalf("GET /api/ekg: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/ekg status = %d, want 200", resp.StatusCode)
+	}
+
+	bridge.PublishEKG(pkt)
+
+	buf := make([]byte, 2048)
+	var body string
+	for !strings.Contains(body, "event: ekg") {
+		n, err := resp.Body.Read(buf)
+		if err != nil {
+			t.Fatalf("read /api/ekg SSE: %v (got %q)", err, body)
+		}
+		body += string(buf[:n])
+	}
+	if !strings.Contains(body, `"sample_rate":130`) {
+		t.Fatalf("unexpected /api/ekg SSE payload: %q", body)
+	}
 }
