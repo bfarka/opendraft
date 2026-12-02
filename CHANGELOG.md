@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.11.0](https://github.com/bfarka/opendraft/compare/v1.10.0...v1.11.0) (2026-12-02)
+
+
+### Features
+
+* **hr:** add Polar H10 EKG streaming and workout recording ([3df18ee](https://github.com/bfarka/opendraft/commit/3df18ee1c65e11e809e6de65095e47e7e6b1d526))
+* **hr:** support Polar H10 EKG streaming and workout recording ([535ceb4](https://github.com/bfarka/opendraft/commit/535ceb4defb3c7c055e5535e18ce237b050142c6))
+
 ## [1.10.0](https://github.com/bfarka/opendraft/compare/v1.9.1...v1.10.0) (2026-12-02)
 
 
