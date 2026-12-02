@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -904,5 +905,90 @@ func TestBridgeSnapshotSyncsStatusMsgOnHRTimeoutAndReconnectFallback(t *testing.
 	}
 	if st.HRDevice == nil || st.HRDevice.ID != cfg.HRDeviceID {
 		t.Fatalf("expected HRDevice.ID=%q, got %+v", cfg.HRDeviceID, st.HRDevice)
+	}
+}
+
+type scriptedHRSource struct {
+	stubHRSource
+	mu       sync.Mutex
+	calls    int
+	failAll  bool
+	firstCh  chan domain.HRReading
+	connects chan struct{}
+}
+
+func (s *scriptedHRSource) Connect(ctx context.Context, _ string) (<-chan domain.HRReading, error) {
+	s.mu.Lock()
+	s.calls++
+	n := s.calls
+	s.mu.Unlock()
+	select {
+	case s.connects <- struct{}{}:
+	default:
+	}
+	if s.failAll {
+		return nil, errors.New("Not Connected")
+	}
+	if n == 1 {
+		return s.firstCh, nil
+	}
+	ch := make(chan domain.HRReading, 1)
+	ch <- domain.HRReading{BPM: 140, Timestamp: time.Now()}
+	go func() {
+		<-ctx.Done()
+		close(ch)
+	}()
+	return ch, nil
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestBridgeReconnectsAfterHRStreamCloses(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(ctx, loop, "", config.Default())
+	src := &scriptedHRSource{firstCh: make(chan domain.HRReading, 1), connects: make(chan struct{}, 8)}
+	bridge.SetHardware(src, nil, nil)
+
+	bridge.StartHRAutoConnect(domain.HRDevice{ID: "ble:aa", Name: "Polar"})
+	waitFor(t, "first connect", func() bool {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return src.calls >= 1
+	})
+	close(src.firstCh) // simulate peripheral drop
+	waitFor(t, "reconnect", func() bool {
+		return bridge.Snapshot().StatusMsg == "Connected HR: Polar" && bridge.Snapshot().BPM == 140
+	})
+	bridge.CancelHRStream()
+}
+
+func TestBridgeReconnectLoopReportsFailures(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	bridge := NewBridge(ctx, control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil), "", config.Default())
+	bridge.SetHardware(&scriptedHRSource{failAll: true, connects: make(chan struct{}, 8)}, nil, nil)
+
+	bridge.StartHRAutoConnect(domain.HRDevice{ID: "ble:aa", Name: "Polar"})
+	waitFor(t, "connect error", func() bool {
+		return strings.Contains(bridge.Snapshot().ErrMsg, "Not Connected")
+	})
+	bridge.CancelHRStream()
+
+	if _, err := bridge.ConnectHR("ble:aa"); err == nil {
+		t.Fatal("expected ConnectHR error from failing source")
 	}
 }

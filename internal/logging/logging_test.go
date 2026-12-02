@@ -27,3 +27,11 @@ func TestSetOutputAndLevels(t *testing.T) {
 		}
 	}
 }
+
+func TestEnableStderrAndLogger(t *testing.T) {
+	EnableStderr(slog.LevelError)
+	t.Cleanup(func() { SetOutput(nil, slog.LevelInfo) })
+	if Logger() == nil {
+		t.Fatal("expected non-nil logger")
+	}
+}

@@ -173,3 +173,27 @@ func TestIsTransientBLEConnectErr(t *testing.T) {
 		})
 	}
 }
+
+func TestCloseRunsAgentCleanupAndClosesStreams(t *testing.T) {
+	cleaned := false
+	stream := newHRStream(1)
+	ekgSt := newEKGStream(1)
+	src := &Source{
+		addresses:    make(map[string]bluetooth.Address),
+		activeStream: stream,
+		ekgStream:    ekgSt,
+		agentCleanup: func() { cleaned = true },
+	}
+	if err := src.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !cleaned {
+		t.Fatal("expected agent cleanup to run")
+	}
+	if _, ok := <-stream.ch; ok {
+		t.Fatal("expected HR stream closed")
+	}
+	if _, ok := <-ekgSt.ch; ok {
+		t.Fatal("expected EKG stream closed")
+	}
+}
