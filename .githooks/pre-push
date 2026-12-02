@@ -1,16 +1,28 @@
 #!/bin/sh
 set -eu
 
-# Run gofmt check and go vet before pushing if Go is installed.
-if command -v gofmt >/dev/null 2>&1; then
-  unformatted=$(gofmt -l .)
-  if [ -n "$unformatted" ]; then
-    echo "Unformatted Go files detected. Run 'make fmt':"
-    echo "$unformatted"
-    exit 1
-  fi
+# Run full local CI checks (fmt-check, vet, lint, test) before pushing.
+if ! command -v go >/dev/null 2>&1; then
+  exit 0
 fi
 
-if command -v go >/dev/null 2>&1; then
-  go vet ./...
+if command -v make >/dev/null 2>&1; then
+  exec make check
 fi
+
+unformatted=$(gofmt -l .)
+if [ -n "$unformatted" ]; then
+  echo "Unformatted Go files detected. Run 'make fmt':"
+  echo "$unformatted"
+  exit 1
+fi
+
+go vet ./...
+
+if command -v golangci-lint >/dev/null 2>&1; then
+  golangci-lint run ./...
+else
+  go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+fi
+
+go test -v -race ./...

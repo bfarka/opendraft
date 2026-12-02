@@ -22,7 +22,7 @@ As a maintainer, I want GitHub-native test results, coverage reporting with regr
 - [ ] `junit.xml`, `coverage.out`, and `coverage.html` are uploaded as workflow artifacts.
 - [ ] PRs fail if total statement coverage decreases compared to the latest `main` baseline cached in GitHub Actions Cache.
 - [ ] `Makefile` includes `fmt-check`, `lint`, and `coverage` targets, and `check` runs `fmt-check vet lint test`.
-- [ ] `.githooks/pre-push` runs a lightweight `gofmt -l` check alongside `go vet ./...`.
+- [x] `.githooks/pre-push` runs `make check` (`fmt-check`, `vet`, `lint`, `test`) before pushing.
 
 ## Design & Architecture
 
@@ -34,4 +34,3 @@ As a maintainer, I want GitHub-native test results, coverage reporting with regr
 
 - Third-party SaaS coverage services (e.g., Codecov, Coveralls).
 - Enforcing an arbitrary global minimum coverage percentage (only regressions against `main` are blocked).
-- Full `golangci-lint` or test suite execution inside `.githooks/pre-push` (kept fast with `go vet` and `gofmt`).
