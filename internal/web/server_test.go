@@ -869,3 +869,40 @@ func TestHRBatteryPersistenceAndScanTransportAPI(t *testing.T) {
 		t.Fatalf("POST /api/scan invalid transport = %d, want 400", rr.Code)
 	}
 }
+
+func TestBridgeSnapshotSyncsStatusMsgOnHRTimeoutAndReconnectFallback(t *testing.T) {
+	cfg := config.Default()
+	cfg.HRDeviceID = "ble:24:AC:AC:24:F1:BD"
+	cfg.HRDeviceName = "Polar H10"
+
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(context.Background(), loop, "", cfg)
+	bridge.SetDevices(&domain.HRDevice{ID: cfg.HRDeviceID, Name: cfg.HRDeviceName}, nil)
+	bridge.SetStatus("Connected HR: Polar H10", "")
+
+	// Simulate an HR reading from 30s ago followed by CheckTimeout.
+	loop.HandleHR(context.Background(), domain.HRReading{
+		BPM:       135,
+		Timestamp: time.Now().Add(-30 * time.Second),
+	})
+	loop.CheckTimeout(context.Background())
+
+	st := bridge.Snapshot()
+	if st.HRConnected {
+		t.Fatal("expected HRConnected=false after timeout")
+	}
+	if strings.HasPrefix(st.StatusMsg, "Connected HR:") {
+		t.Fatalf("expected StatusMsg not to claim Connected HR when HRConnected=false, got %q", st.StatusMsg)
+	}
+
+	// Verify ReconnectHR uses SavedHRDeviceID() (not only legacy BLEDeviceID).
+	src := &stubHRSource{}
+	bridge.SetHardware(src, nil, nil)
+	st, err := bridge.ReconnectHR()
+	if err != nil {
+		t.Fatalf("ReconnectHR failed: %v", err)
+	}
+	if st.HRDevice == nil || st.HRDevice.ID != cfg.HRDeviceID {
+		t.Fatalf("expected HRDevice.ID=%q, got %+v", cfg.HRDeviceID, st.HRDevice)
+	}
+}
