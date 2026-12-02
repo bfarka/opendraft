@@ -2,6 +2,7 @@ package ble
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -122,5 +123,77 @@ func TestHandleDisconnectClosesMatchingActiveStream(t *testing.T) {
 	}
 	if src.activeStream != nil {
 		t.Fatal("expected activeStream to be cleared after disconnect")
+	}
+}
+
+func TestHandleDisconnectClosesEKGStream(t *testing.T) {
+	addr := mustTestAddress(t, "dba1e49d-4fb3-4187-e610-77b59cc93f5d", "11:22:33:44:55:66")
+	stream := newHRStream(4)
+	ekgSt := newEKGStream(4)
+	src := &Source{
+		addresses:     make(map[string]bluetooth.Address),
+		connectedAddr: addr,
+		connectedID:   "24:AC:AC:24:F1:BD",
+		activeStream:  stream,
+		ekgStream:     ekgSt,
+	}
+
+	src.handleDisconnect(addr, errors.New("Not Connected"))
+	select {
+	case _, ok := <-ekgSt.ch:
+		if ok {
+			t.Fatal("expected ekgStream channel to be closed on disconnect")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for ekgStream channel to close")
+	}
+	if src.ekgStream != nil {
+		t.Fatal("expected ekgStream to be cleared after disconnect")
+	}
+}
+
+func TestIsTransientBLEConnectErr(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "not connected", err: errors.New("enable HR notifications: Not Connected"), want: true},
+		{name: "disconnecting", err: errors.New("Device is disconnecting. StartNotify is not allowed."), want: true},
+		{name: "operation not permitted", err: errors.New("device_confirm_passkey: Operation not permitted"), want: true},
+		{name: "timeout", err: errors.New("timeout on DiscoverServices"), want: true},
+		{name: "missing characteristic", err: errors.New("heart rate characteristic 0x2A37 not found"), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isTransientBLEConnectErr(tc.err); got != tc.want {
+				t.Fatalf("isTransientBLEConnectErr(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCloseRunsAgentCleanupAndClosesStreams(t *testing.T) {
+	cleaned := false
+	stream := newHRStream(1)
+	ekgSt := newEKGStream(1)
+	src := &Source{
+		addresses:    make(map[string]bluetooth.Address),
+		activeStream: stream,
+		ekgStream:    ekgSt,
+		agentCleanup: func() { cleaned = true },
+	}
+	if err := src.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !cleaned {
+		t.Fatal("expected agent cleanup to run")
+	}
+	if _, ok := <-stream.ch; ok {
+		t.Fatal("expected HR stream closed")
+	}
+	if _, ok := <-ekgSt.ch; ok {
+		t.Fatal("expected EKG stream closed")
 	}
 }

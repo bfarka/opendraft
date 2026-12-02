@@ -1,4 +1,4 @@
-# 016: Live Power & Cadence Charts
+# 017: Live Power & Cadence Charts
 
 - **Status:** Implemented
 - **Created:** 2026-12-02
