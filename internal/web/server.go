@@ -68,6 +68,60 @@ func NewHandler(bridge *Bridge) http.Handler {
 		}
 	})
 
+	mux.HandleFunc("GET /api/ekg", func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+
+		ch, cancel := bridge.SubscribeEKG()
+		defer cancel()
+
+		type ekgPayload struct {
+			TS         int64   `json:"ts"`
+			SensorTSNs uint64  `json:"sensor_ts_ns"`
+			SampleRate int     `json:"sample_rate"`
+			Samples    []int32 `json:"samples"`
+		}
+
+		heartbeat := time.NewTicker(10 * time.Second)
+		defer heartbeat.Stop()
+
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case pkt, ok := <-ch:
+				if !ok {
+					return
+				}
+				b, err := json.Marshal(ekgPayload{
+					TS:         pkt.Timestamp.UnixMilli(),
+					SensorTSNs: pkt.SensorTSNs,
+					SampleRate: pkt.SampleRate,
+					Samples:    pkt.SamplesUV,
+				})
+				if err != nil {
+					continue
+				}
+				if _, err := fmt.Fprintf(w, "event: ekg\ndata: %s\n\n", b); err != nil {
+					return
+				}
+				flusher.Flush()
+			case <-heartbeat.C:
+				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
+			}
+		}
+	})
+
 	mux.HandleFunc("POST /api/start", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, bridge.Start())
 	})

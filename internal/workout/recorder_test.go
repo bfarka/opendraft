@@ -1,10 +1,13 @@
 package workout
 
 import (
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/bfarka/opendraft/internal/control"
+	"github.com/bfarka/opendraft/internal/domain"
 )
 
 func TestRecorderLifecycleAndMinDuration(t *testing.T) {
@@ -85,5 +88,52 @@ func TestRecorderLifecycleAndMinDuration(t *testing.T) {
 	}
 	if got := detail.Summary.Stats["power_w"].Max; got != 240 {
 		t.Errorf("power_w max = %v, want 240", got)
+	}
+}
+
+func TestRecorderRecordEKGPacket(t *testing.T) {
+	store := NewStore(t.TempDir())
+	rec := NewRecorder(store)
+	rec.SetMinDuration(0)
+	now := time.Date(2026, 12, 2, 15, 0, 0, 0, time.UTC)
+	rec.nowFn = func() time.Time { return now }
+
+	// No-op when inactive
+	if err := rec.RecordEKGPacket(domain.EKGPacket{Timestamp: now, SampleRate: 130, SamplesUV: []int32{10, 20}}); err != nil {
+		t.Fatalf("inactive RecordEKGPacket: %v", err)
+	}
+
+	if err := rec.Sync(control.Snapshot{Running: true, Mode: control.ModeAuto, BPM: 120}, SessionMeta{}); err != nil {
+		t.Fatalf("start Sync: %v", err)
+	}
+	active, ok := rec.Active()
+	if !ok {
+		t.Fatalf("expected active session")
+	}
+
+	if err := rec.RecordEKGPacket(domain.EKGPacket{
+		Timestamp:  now.Add(time.Second),
+		SampleRate: 130,
+		SamplesUV:  []int32{100, -250, 950},
+	}); err != nil {
+		t.Fatalf("RecordEKGPacket: %v", err)
+	}
+
+	now = now.Add(2 * time.Second)
+	if err := rec.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	path, err := store.filePath(active.ID)
+	if err != nil {
+		t.Fatalf("filePath: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	content := string(raw)
+	if !strings.Contains(content, `"type":"series"`) || !strings.Contains(content, `"stream":"ecg"`) || !strings.Contains(content, `[100,-250,950]`) {
+		t.Fatalf("expected ECG series line in workout JSONL, got:\n%s", content)
 	}
 }

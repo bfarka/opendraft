@@ -35,6 +35,7 @@ type Source struct {
 	connectedAddr bluetooth.Address
 	connectedID   string
 	activeStream  *hrStream
+	ekgStream     *ekgStream
 }
 
 // WithTelemetry attaches an optional telemetry Manager for recording BLE RSSI and events.
@@ -247,10 +248,13 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		return nil, fmt.Errorf("discover services: %w", err)
 	}
 	var hrSvc *bluetooth.DeviceService
+	var pmdSvc *bluetooth.DeviceService
 	for i := range svcs {
-		if svcs[i].UUID() == heartRateServiceUUID {
+		switch svcs[i].UUID() {
+		case heartRateServiceUUID:
 			hrSvc = &svcs[i]
-			break
+		case polarPMDServiceUUID:
+			pmdSvc = &svcs[i]
 		}
 	}
 	if hrSvc == nil {
@@ -280,14 +284,20 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 	s.mu.Lock()
 	prevDev := s.connected
 	prevStream := s.activeStream
+	prevEKG := s.ekgStream
+	ekgSt := newEKGStream(64)
 	s.connected = &dev
 	s.connectedAddr = dev.Address
 	s.connectedID = deviceID
 	s.activeStream = stream
+	s.ekgStream = ekgSt
 	s.mu.Unlock()
 
 	if prevStream != nil {
 		prevStream.close()
+	}
+	if prevEKG != nil {
+		prevEKG.close()
 	}
 	if prevDev != nil {
 		_ = prevDev.Disconnect()
@@ -310,6 +320,7 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		s.mu.Unlock()
 		_ = dev.Disconnect()
 		stream.close()
+		ekgSt.close()
 		return nil, fmt.Errorf("enable HR notifications: %w", err)
 	}
 
@@ -319,9 +330,20 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		)
 	}
 
+	var pmdDataChar *bluetooth.DeviceCharacteristic
+	if pmdSvc != nil {
+		pmdDataChar = startPolarPMDEKG(pmdSvc, ekgSt)
+	}
+	if pmdDataChar == nil {
+		ekgSt.close()
+	}
+
 	go func() {
 		<-ctx.Done()
 		_ = hrChar.EnableNotifications(nil)
+		if pmdDataChar != nil {
+			_ = pmdDataChar.EnableNotifications(nil)
+		}
 		_ = dev.Disconnect()
 		s.mu.Lock()
 		if s.activeStream == stream {
@@ -332,6 +354,7 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		}
 		s.mu.Unlock()
 		stream.close()
+		ekgSt.close()
 	}()
 
 	return stream.ch, nil
@@ -357,6 +380,56 @@ func (s *Source) scanForDevice(parent context.Context, deviceID string, timeout 
 		}
 	}
 	return bluetooth.Address{}, false
+}
+
+// EKG returns the live EKG packet channel for the active Polar H10 connection.
+// If no Polar PMD-capable device is connected, the returned channel is closed.
+func (s *Source) EKG() <-chan domain.EKGPacket {
+	s.mu.Lock()
+	st := s.ekgStream
+	s.mu.Unlock()
+	if st != nil {
+		return st.ch
+	}
+	ch := make(chan domain.EKGPacket)
+	close(ch)
+	return ch
+}
+
+func startPolarPMDEKG(pmdSvc *bluetooth.DeviceService, ekgSt *ekgStream) *bluetooth.DeviceCharacteristic {
+	chars, err := pmdSvc.DiscoverCharacteristics(nil)
+	if err != nil {
+		return nil
+	}
+	var ctrlChar, dataChar *bluetooth.DeviceCharacteristic
+	for i := range chars {
+		switch chars[i].UUID() {
+		case polarPMDControlCharUUID:
+			ctrlChar = &chars[i]
+		case polarPMDDataCharUUID:
+			dataChar = &chars[i]
+		}
+	}
+	if ctrlChar == nil || dataChar == nil {
+		return nil
+	}
+	if err := dataChar.EnableNotifications(func(buf []byte) {
+		pkt, parseErr := ParsePMDECGPacket(buf, time.Now())
+		if parseErr != nil {
+			return
+		}
+		ekgSt.send(pkt)
+	}); err != nil {
+		return nil
+	}
+	// Polar H10 PMD Control Point uses indications for command responses; enabling
+	// notifications is best-effort before writing the start command.
+	_ = ctrlChar.EnableNotifications(func(_ []byte) {})
+	if _, err := ctrlChar.Write(StartECGCommand); err != nil {
+		_ = dataChar.EnableNotifications(nil)
+		return nil
+	}
+	return dataChar
 }
 
 type hrStream struct {
@@ -390,6 +463,37 @@ func (s *hrStream) close() {
 	s.mu.Unlock()
 }
 
+type ekgStream struct {
+	ch     chan domain.EKGPacket
+	mu     sync.Mutex
+	closed bool
+}
+
+func newEKGStream(bufSize int) *ekgStream {
+	return &ekgStream{ch: make(chan domain.EKGPacket, bufSize)}
+}
+
+func (s *ekgStream) send(p domain.EKGPacket) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	select {
+	case s.ch <- p:
+	default:
+	}
+}
+
+func (s *ekgStream) close() {
+	s.mu.Lock()
+	if !s.closed {
+		s.closed = true
+		close(s.ch)
+	}
+	s.mu.Unlock()
+}
+
 // Close disconnects any active BLE peripheral.
 func (s *Source) Close() error {
 	s.mu.Lock()
@@ -399,9 +503,14 @@ func (s *Source) Close() error {
 	s.connectedAddr = bluetooth.Address{}
 	s.connectedID = ""
 	s.activeStream = nil
+	ekgSt := s.ekgStream
+	s.ekgStream = nil
 	s.mu.Unlock()
 	if stream != nil {
 		stream.close()
+	}
+	if ekgSt != nil {
+		ekgSt.close()
 	}
 	if dev != nil {
 		return dev.Disconnect()
@@ -444,5 +553,5 @@ func (s *Source) emitConnected(ctx context.Context, out chan<- domain.HRDevice, 
 
 func looksLikeHRMonitor(name string) bool {
 	u := strings.ToUpper(name)
-	return strings.Contains(u, "TICKR") || strings.Contains(u, "HRM") || strings.Contains(u, "HEART")
+	return strings.Contains(u, "TICKR") || strings.Contains(u, "POLAR") || strings.Contains(u, "HRM") || strings.Contains(u, "HEART")
 }

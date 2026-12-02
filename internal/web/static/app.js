@@ -78,12 +78,19 @@
     workoutDeleteBtn: $('workout-delete-btn'),
     workoutStatsGrid: $('workout-stats-grid'),
     workoutChartSvg: $('workout-chart-svg'),
+    ekgCard: $('ekg-card'),
+    ekgMeta: $('ekg-meta'),
+    ekgCanvas: $('ekg-canvas'),
   };
 
   let latestState = null;
   let sliderDragging = false;
   let curveInitialized = false;
   let selectedWorkoutId = null;
+  const EKG_WINDOW_SAMPLES = 520; // ~4s at 130 Hz
+  const ekgBuffer = [];
+  let ekgSampleRate = 130;
+  let ekgDrawScheduled = false;
 
   async function postJSON(url, payload) {
     const res = await fetch(url, {
@@ -149,6 +156,14 @@
         els.otelToggleBtn.textContent = 'OTel: OFF';
         els.otelToggleBtn.className = 'btn btn-ghost';
         els.otelToggleBtn.title = tel.endpoint ? `Click to enable OTel export to ${tel.endpoint}` : 'Click to enable OTel export (configure otel_endpoint)';
+      }
+    }
+
+    if (els.ekgCard) {
+      const showEKG = Boolean(st.ekg_active);
+      els.ekgCard.hidden = !showEKG;
+      if (!showEKG) {
+        ekgBuffer.length = 0;
       }
     }
 
@@ -953,4 +968,90 @@
       // Ignore malformed frame
     }
   };
+
+  function scheduleEKGDraw() {
+    if (ekgDrawScheduled) return;
+    ekgDrawScheduled = true;
+    requestAnimationFrame(() => {
+      ekgDrawScheduled = false;
+      drawEKG();
+    });
+  }
+
+  function drawEKG() {
+    const canvas = els.ekgCanvas;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    // Subtle ECG grid
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.10)';
+    ctx.lineWidth = 1;
+    const step = 40;
+    for (let x = step; x < W; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+    for (let y = step; y < H; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    if (ekgBuffer.length < 2) return;
+
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (let i = 0; i < ekgBuffer.length; i++) {
+      if (ekgBuffer[i] < minV) minV = ekgBuffer[i];
+      if (ekgBuffer[i] > maxV) maxV = ekgBuffer[i];
+    }
+    const span = Math.max(200, maxV - minV);
+    const pad = span * 0.12;
+    const lo = minV - pad;
+    const hi = maxV + pad;
+
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < ekgBuffer.length; i++) {
+      const x = (i / (EKG_WINDOW_SAMPLES - 1)) * W;
+      const y = H - ((ekgBuffer[i] - lo) / (hi - lo)) * H;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    if (els.ekgMeta) {
+      els.ekgMeta.textContent = `${ekgSampleRate} Hz · range ${Math.round(minV)}..${Math.round(maxV)} µV`;
+    }
+  }
+
+  const ekgES = new EventSource('/api/ekg');
+  ekgES.addEventListener('ekg', (ev) => {
+    try {
+      const pkt = JSON.parse(ev.data);
+      if (pkt.sample_rate > 0) ekgSampleRate = pkt.sample_rate;
+      if (Array.isArray(pkt.samples) && pkt.samples.length > 0) {
+        for (let i = 0; i < pkt.samples.length; i++) {
+          ekgBuffer.push(pkt.samples[i]);
+        }
+        if (ekgBuffer.length > EKG_WINDOW_SAMPLES) {
+          ekgBuffer.splice(0, ekgBuffer.length - EKG_WINDOW_SAMPLES);
+        }
+        if (els.ekgCard && els.ekgCard.hidden) {
+          els.ekgCard.hidden = false;
+        }
+        scheduleEKGDraw();
+      }
+    } catch {
+      // Ignore malformed EKG frame
+    }
+  });
 })();

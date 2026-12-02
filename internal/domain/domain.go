@@ -19,11 +19,26 @@ type HRReading struct {
 	Timestamp time.Time
 }
 
+// EKGPacket represents a batch of raw EKG samples (in microvolts) from a sensor
+// such as the Polar H10 via the Polar Measurement Data (PMD) BLE service.
+type EKGPacket struct {
+	Timestamp  time.Time
+	SensorTSNs uint64
+	SampleRate int
+	SamplesUV  []int32
+}
+
 // HeartRateSource discovers and streams live heart rate measurements.
 type HeartRateSource interface {
 	Scan(ctx context.Context) (<-chan HRDevice, error)
 	Connect(ctx context.Context, deviceID string) (<-chan HRReading, error)
 	Close() error
+}
+
+// EKGSource is an optional capability implemented by HeartRateSource providers
+// that also stream raw EKG packets when a compatible sensor (e.g. Polar H10) is connected.
+type EKGSource interface {
+	EKG() <-chan EKGPacket
 }
 
 // FanDevice represents a discovered controllable fan / dimmer on the network.

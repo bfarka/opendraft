@@ -685,3 +685,36 @@ func TestWorkoutsEndpoints(t *testing.T) {
 		t.Fatalf("GET deleted workout = %d, want 404", rr.Code)
 	}
 }
+
+func TestBridgeEKGStreamAndRecordingState(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(ctx, loop, "", config.Default())
+
+	ch, unsub := bridge.SubscribeEKG()
+	defer unsub()
+
+	pkt := domain.EKGPacket{
+		Timestamp:  time.Now(),
+		SensorTSNs: 42000,
+		SampleRate: 130,
+		SamplesUV:  []int32{100, 250, -80},
+	}
+	bridge.PublishEKG(pkt)
+
+	select {
+	case got := <-ch:
+		if len(got.SamplesUV) != 3 || got.SamplesUV[1] != 250 {
+			t.Fatalf("unexpected EKG packet: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for EKG packet")
+	}
+
+	st := bridge.Snapshot()
+	if !st.EKGActive {
+		t.Fatal("expected EKGActive=true after PublishEKG")
+	}
+}
