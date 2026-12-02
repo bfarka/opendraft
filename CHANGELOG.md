@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.10.0](https://github.com/bfarka/opendraft/compare/v1.9.1...v1.10.0) (2026-12-02)
+
+
+### Features
+
+* **workout:** add JSONL workout activity storage and WebUI workouts tab ([ac38af9](https://github.com/bfarka/opendraft/commit/ac38af9ff583469f871f804c4601c5caf106706c))
+* **workout:** add JSONL workout activity storage and WebUI workouts tab ([3501881](https://github.com/bfarka/opendraft/commit/35018812aaa0391833b582bd14ccf321bf22e833))
+
+
+### Bug Fixes
+
+* **web:** handle Close error return in workout export ([fb3e10e](https://github.com/bfarka/opendraft/commit/fb3e10edb079b0083c7713dd75f46767a2285a4f))
+* **workout:** handle Close error returns for golangci-lint errcheck ([6317a5a](https://github.com/bfarka/opendraft/commit/6317a5a27143e1412e0fd6525c068d06a838ddb4))
+* **workout:** handle Close error returns for golangci-lint errcheck ([006897c](https://github.com/bfarka/opendraft/commit/006897cadaa347b5aa40a065a90280cab97b1e65))
+
 ## [1.9.1](https://github.com/bfarka/opendraft/compare/v1.9.0...v1.9.1) (2026-12-02)
 
 
