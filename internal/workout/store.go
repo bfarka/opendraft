@@ -110,7 +110,7 @@ func (s *Store) Get(id string) (*WorkoutDetail, error) {
 		}
 		return nil, fmt.Errorf("open workout %q: %w", id, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	detail, err := parseWorkout(f, id, true)
 	if err != nil {
@@ -155,7 +155,7 @@ func (s *Store) readOverview(path, fallbackID string) (WorkoutOverview, error) {
 	if err != nil {
 		return WorkoutOverview{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	detail, err := parseWorkout(f, fallbackID, false)
 	if err != nil {

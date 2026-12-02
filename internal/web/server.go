@@ -239,7 +239,7 @@ func NewHandler(bridge *Bridge) http.Handler {
 				writeWorkoutErr(w, err)
 				return
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
 			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", id+".jsonl"))
 			_, _ = io.Copy(w, f)
