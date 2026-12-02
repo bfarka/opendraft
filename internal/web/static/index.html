@@ -204,6 +204,24 @@
     </main>
 
     <section id="workouts-view" class="workouts-view" aria-labelledby="workouts-heading" hidden>
+      <section id="training-trends-card" class="card" aria-labelledby="training-trends-heading" hidden>
+        <div class="card-head">
+          <div>
+            <h2 id="training-trends-heading">Training State &amp; Trends</h2>
+            <span id="training-trends-meta" class="muted">Last 7 days vs 28-day baseline</span>
+          </div>
+          <span id="training-readiness-badge" class="badge badge-muted">Baseline</span>
+        </div>
+        <div id="training-trends-grid" class="workout-stats-grid"></div>
+        <div id="training-ef-trend" class="training-ef-trend" hidden>
+          <div class="training-ef-head">
+            <span class="muted">Efficiency Factor Trend (Avg Power / Avg HR)</span>
+            <span id="training-ef-latest" class="muted"></span>
+          </div>
+          <svg id="training-ef-svg" class="training-ef-svg" viewBox="0 0 600 68" role="img" aria-label="Efficiency factor trend across recent workouts"></svg>
+        </div>
+      </section>
+
       <section class="card">
         <div class="card-head">
           <h2 id="workouts-heading">Recorded Workouts</h2>
@@ -226,11 +244,49 @@
           </div>
         </div>
         <div id="workout-stats-grid" class="workout-stats-grid"></div>
-        <div class="workout-chart-legend muted">
-          <span><span class="legend-dot legend-hr"></span> Heart Rate (BPM)</span>
-          <span><span class="legend-dot legend-fan"></span> Fan Speed (%)</span>
+
+        <div class="workout-analysis-toolbar">
+          <div class="workout-toolbar-left">
+            <span class="muted">Smoothing</span>
+            <div id="workout-smooth-group" class="segmented segmented-sm" role="group" aria-label="Chart smoothing window">
+              <button type="button" class="seg-btn" data-smooth="1" aria-pressed="false">Raw</button>
+              <button type="button" class="seg-btn" data-smooth="5" aria-pressed="false">5s</button>
+              <button type="button" class="seg-btn" data-smooth="15" aria-pressed="true">15s</button>
+              <button type="button" class="seg-btn" data-smooth="30" aria-pressed="false">30s</button>
+            </div>
+            <button id="workout-reset-zoom-btn" type="button" class="btn btn-ghost btn-sm" hidden>Reset Zoom</button>
+          </div>
+          <div id="workout-scrub-readout" class="workout-scrub-readout muted">Hover to inspect · Drag to zoom</div>
         </div>
-        <svg id="workout-chart-svg" class="chart-svg chart-svg-tall" viewBox="0 0 640 240" role="img" aria-label="Workout heart rate and fan speed chart"></svg>
+
+        <div id="workout-selection-bar" class="workout-selection-bar" hidden></div>
+
+        <figure class="workout-charts-figure">
+          <figcaption class="visually-hidden">Synchronized workout metric charts for power, heart rate, cadence, and fan speed over elapsed time.</figcaption>
+          <div id="workout-charts-container" class="workout-charts-container"></div>
+        </figure>
+
+        <div id="workout-zones-grid" class="workout-zones-grid"></div>
+
+        <section id="workout-ecg-section" class="workout-ecg-section" aria-labelledby="workout-ecg-heading" hidden>
+          <div class="workout-ecg-head">
+            <div>
+              <h3 id="workout-ecg-heading">ECG Rhythm &amp; HRV Analysis (130 Hz)</h3>
+              <p class="muted workout-ecg-note">Algorithmic R-R outlier detection (candidate premature beats / motion artifacts) — not a medical diagnosis.</p>
+            </div>
+          </div>
+          <div id="workout-ecg-stats" class="workout-stats-grid"></div>
+          <div id="workout-ecg-bookmarks" class="workout-ecg-bookmarks"></div>
+          <div class="workout-ecg-strip-bar">
+            <span id="workout-ecg-strip-label" class="muted">10s Rhythm Strip</span>
+            <div class="workout-ecg-nav">
+              <button id="workout-ecg-prev-btn" type="button" class="btn btn-ghost btn-sm">← 10s</button>
+              <button id="workout-ecg-next-btn" type="button" class="btn btn-ghost btn-sm">10s →</button>
+            </div>
+          </div>
+          <canvas id="workout-ecg-canvas" class="workout-ecg-canvas" width="960" height="220" aria-label="10-second ECG rhythm strip"></canvas>
+          <p class="muted workout-ecg-hint">Tip: Click any point on the workout charts above to inspect the 10s ECG strip at that moment.</p>
+        </section>
       </section>
     </section>
   </div>
