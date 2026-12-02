@@ -108,6 +108,15 @@ func (w *HRWindow) Add(bpm uint8, ts time.Time) {
 	}
 
 	if delta == 0 {
+		// If BLE notification jitter caused two ~1 Hz readings to straddle a
+		// whole-second boundary (leaving the previous slot empty), shift the
+		// earlier reading back by 1s instead of overwriting it.
+		if n > 1 && w.slots[w.head] > 0 {
+			prev := (w.head - 1 + n) % n
+			if w.slots[prev] == 0 {
+				w.setSlot(prev, w.slots[w.head])
+			}
+		}
 		w.setSlot(w.head, bpm)
 		return
 	}
