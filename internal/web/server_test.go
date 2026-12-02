@@ -686,6 +686,100 @@ func TestWorkoutsEndpoints(t *testing.T) {
 	}
 }
 
+type stubTrainerSource struct {
+	devices []domain.TrainerDevice
+	reading domain.TrainerReading
+}
+
+func (s *stubTrainerSource) Scan(_ context.Context) (<-chan domain.TrainerDevice, error) {
+	ch := make(chan domain.TrainerDevice, len(s.devices))
+	for _, d := range s.devices {
+		ch <- d
+	}
+	close(ch)
+	return ch, nil
+}
+
+func (s *stubTrainerSource) Connect(ctx context.Context, _ string) (<-chan domain.TrainerReading, error) {
+	ch := make(chan domain.TrainerReading, 1)
+	ch <- s.reading
+	go func() {
+		<-ctx.Done()
+		close(ch)
+	}()
+	return ch, nil
+}
+
+func (s *stubTrainerSource) Close() error { return nil }
+
+func TestTrainerConnectAndWorkoutMetricsStorage(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Default()
+	store := workout.NewStore(filepath.Join(t.TempDir(), "workouts"))
+	rec := workout.NewRecorder(store)
+	rec.SetMinDuration(0)
+	defer func() { _ = rec.Close() }()
+
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(context.Background(), loop, cfgPath, cfg)
+	bridge.SetWorkout(store, rec)
+	bridge.SetTrainerSource(&stubTrainerSource{
+		devices: []domain.TrainerDevice{{ID: "fec:555", Name: "KICKR CORE", RSSI: -55, Transport: "ant", DeviceType: "fec"}},
+		reading: domain.TrainerReading{PowerWatts: 245, CadenceRPM: 91, HasPower: true, HasCadence: true, Timestamp: time.Now()},
+	})
+
+	h := NewHandler(bridge)
+
+	// Connect trainer via API
+	req := httptest.NewRequest(http.MethodPost, "/api/devices/trainer", strings.NewReader(`{"id":"fec:555"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("POST /api/devices/trainer = %d, want 200 (%s)", rr.Code, rr.Body.String())
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		snap := bridge.Snapshot()
+		if snap.TrainerConnected && snap.PowerWatts == 245 && snap.CadenceRPM == 91 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snap := bridge.Snapshot()
+	if !snap.TrainerConnected || snap.PowerWatts != 245 || snap.CadenceRPM != 91 {
+		t.Fatalf("unexpected trainer snapshot: %+v", snap)
+	}
+
+	// Verify power_w and cadence_rpm are stored in workout samples
+	bridge.Start()
+	active, ok := rec.Active()
+	if !ok {
+		t.Fatal("expected active workout after Start()")
+	}
+	s, meta := bridge.workoutState()
+	if err := rec.RecordSample(s, meta); err != nil {
+		t.Fatalf("RecordSample() error: %v", err)
+	}
+	bridge.Stop()
+
+	detail, err := store.Get(active.ID)
+	if err != nil {
+		t.Fatalf("store.Get() error: %v", err)
+	}
+	if len(detail.Samples) == 0 {
+		t.Fatal("expected at least 1 workout sample")
+	}
+	gotSample := detail.Samples[0]
+	if gotSample.Metrics["power_w"] != 245 || gotSample.Metrics["cadence_rpm"] != 91 {
+		t.Fatalf("expected power_w=245, cadence_rpm=91 in sample metrics, got %+v", gotSample.Metrics)
+	}
+	if detail.Summary.Stats["power_w"].Avg != 245 || detail.Summary.Stats["cadence_rpm"].Avg != 91 {
+		t.Fatalf("expected power_w and cadence_rpm stats in summary, got %+v", detail.Summary.Stats)
+	}
+}
+
 func TestBridgeEKGStreamAndRecordingState(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -745,5 +839,33 @@ func TestBridgeEKGStreamAndRecordingState(t *testing.T) {
 	}
 	if !strings.Contains(body, `"sample_rate":130`) {
 		t.Fatalf("unexpected /api/ekg SSE payload: %q", body)
+	}
+}
+
+func TestHRBatteryPersistenceAndScanTransportAPI(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Default()
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(context.Background(), loop, cfgPath, cfg)
+
+	bridge.updateHRBattery(87)
+	bridge.SetDevices(&domain.HRDevice{ID: "ble:tickr", Name: "TICKR"}, nil)
+
+	snap := bridge.Snapshot()
+	if snap.HRDevice == nil || snap.HRDevice.BatteryPct == nil || *snap.HRDevice.BatteryPct != 87 {
+		t.Fatalf("expected HRDevice.BatteryPct=87, got %+v", snap.HRDevice)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil || loaded.HRBatteryPct == nil || *loaded.HRBatteryPct != 87 {
+		t.Fatalf("expected persisted HRBatteryPct=87, got %+v (err=%v)", loaded.HRBatteryPct, err)
+	}
+
+	h := NewHandler(bridge)
+	req := httptest.NewRequest(http.MethodPost, "/api/scan", strings.NewReader(`{"transport":"invalid"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/scan invalid transport = %d, want 400", rr.Code)
 	}
 }

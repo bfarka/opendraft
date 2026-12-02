@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,10 +29,11 @@ type CurveConfig struct {
 
 // DeviceInfo describes a connected or selected HR monitor or fan dimmer.
 type DeviceInfo struct {
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
-	Host  string `json:"host,omitempty"`
-	Model string `json:"model,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Model      string `json:"model,omitempty"`
+	BatteryPct *int   `json:"battery_pct,omitempty"`
 }
 
 // DiscoveredHR describes a heart rate monitor found during scanning.
@@ -51,14 +53,26 @@ type DiscoveredFan struct {
 	Model string `json:"model"`
 }
 
+// DiscoveredTrainer describes a smart trainer or power meter found during scanning.
+type DiscoveredTrainer struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	RSSI       int16  `json:"rssi"`
+	Transport  string `json:"transport,omitempty"`
+	DeviceType string `json:"device_type,omitempty"`
+}
+
 // DiscoveryState holds active scan flags and discovered device lists.
 type DiscoveryState struct {
-	BLEScanning bool            `json:"ble_scanning"`
-	FanScanning bool            `json:"fan_scanning"`
-	HRDevices   []DiscoveredHR  `json:"hr_devices"`
-	FanDevices  []DiscoveredFan `json:"fan_devices"`
-	BLEError    string          `json:"ble_error,omitempty"`
-	FanError    string          `json:"fan_error,omitempty"`
+	BLEScanning     bool                `json:"ble_scanning"`
+	FanScanning     bool                `json:"fan_scanning"`
+	TrainerScanning bool                `json:"trainer_scanning"`
+	HRDevices       []DiscoveredHR      `json:"hr_devices"`
+	FanDevices      []DiscoveredFan     `json:"fan_devices"`
+	TrainerDevices  []DiscoveredTrainer `json:"trainer_devices"`
+	BLEError        string              `json:"ble_error,omitempty"`
+	FanError        string              `json:"fan_error,omitempty"`
+	TrainerError    string              `json:"trainer_error,omitempty"`
 }
 
 // FanFactory constructs a FanController for a selected FanDevice.
@@ -79,11 +93,15 @@ type State struct {
 	HRConnected         bool             `json:"hr_connected"`
 	EKGActive           bool             `json:"ekg_active"`
 	LastHRAt            *time.Time       `json:"last_hr_at,omitempty"`
+	PowerWatts          int              `json:"power_watts"`
+	CadenceRPM          int              `json:"cadence_rpm"`
+	TrainerConnected    bool             `json:"trainer_connected"`
 	LastErr             string           `json:"last_err,omitempty"`
 	History             []int            `json:"history"`
 	Curve               CurveConfig      `json:"curve"`
 	HRDevice            *DeviceInfo      `json:"hr_device,omitempty"`
 	FanDevice           *DeviceInfo      `json:"fan_device,omitempty"`
+	TrainerDevice       *DeviceInfo      `json:"trainer_device,omitempty"`
 	Discovery           DiscoveryState   `json:"discovery"`
 	Telemetry           telemetry.Status `json:"telemetry"`
 	StatusMsg           string           `json:"status_msg,omitempty"`
@@ -95,35 +113,45 @@ type State struct {
 
 // Bridge coordinates thread-safe state access and control actions between the app and HTTP server.
 type Bridge struct {
-	mu             sync.RWMutex
-	ctx            context.Context
-	loop           *control.Loop
-	cfgPath        string
-	cfg            config.Config
-	hrDev          *domain.HRDevice
-	fanDev         *domain.FanDevice
-	hrSource       domain.HeartRateSource
-	fanDisc        domain.FanDiscoverer
-	fanFactory     FanFactory
-	telemetry      *telemetry.Manager
-	onDeviceSync   func(hr *domain.HRDevice, fan *domain.FanDevice, cfg config.Config, fanCtrl domain.FanController)
-	scanCancel     context.CancelFunc
-	scanGen        uint64
-	bleScanning    bool
-	fanScanning    bool
-	bleErr         string
-	fanErr         string
-	discoveredHR   []domain.HRDevice
-	discoveredFan  []domain.FanDevice
-	hrStreamCancel context.CancelFunc
-	hrStreamGen    uint64
-	lastEKGAt      time.Time
-	statusMsg      string
-	errMsg         string
-	workoutStore   *workout.Store
-	workoutRec     *workout.Recorder
-	subs           map[chan State]struct{}
-	ekgSubs        map[chan domain.EKGPacket]struct{}
+	mu                  sync.RWMutex
+	ctx                 context.Context
+	loop                *control.Loop
+	cfgPath             string
+	cfg                 config.Config
+	hrDev               *domain.HRDevice
+	fanDev              *domain.FanDevice
+	trainerDev          *domain.TrainerDevice
+	hrSource            domain.HeartRateSource
+	fanDisc             domain.FanDiscoverer
+	fanFactory          FanFactory
+	trainerSource       domain.TrainerSource
+	telemetry           *telemetry.Manager
+	onDeviceSync        func(hr *domain.HRDevice, fan *domain.FanDevice, cfg config.Config, fanCtrl domain.FanController)
+	scanCancel          context.CancelFunc
+	scanGen             uint64
+	bleScanning         bool
+	fanScanning         bool
+	trainerScanning     bool
+	bleErr              string
+	fanErr              string
+	trainerErr          string
+	discoveredHR        []domain.HRDevice
+	discoveredFan       []domain.FanDevice
+	discoveredTrainers  []domain.TrainerDevice
+	hrStreamCancel      context.CancelFunc
+	hrStreamGen         uint64
+	trainerStreamCancel context.CancelFunc
+	trainerStreamGen    uint64
+	powerWatts          int
+	cadenceRPM          int
+	lastTrainerAt       time.Time
+	lastEKGAt           time.Time
+	statusMsg           string
+	errMsg              string
+	workoutStore        *workout.Store
+	workoutRec          *workout.Recorder
+	subs                map[chan State]struct{}
+	ekgSubs             map[chan domain.EKGPacket]struct{}
 }
 
 // NewBridge creates a Bridge for the given control loop and configuration.
@@ -217,6 +245,9 @@ func (b *Bridge) workoutState() (control.Snapshot, workout.SessionMeta) {
 	cfg := b.cfg
 	hrDev := b.hrDev
 	fanDev := b.fanDev
+	powerWatts := b.powerWatts
+	cadenceRPM := b.cadenceRPM
+	lastTrainerAt := b.lastTrainerAt
 	b.mu.RUnlock()
 
 	var snap control.Snapshot
@@ -235,8 +266,14 @@ func (b *Bridge) workoutState() (control.Snapshot, workout.SessionMeta) {
 			Percentile:    cfg.Percentile,
 		},
 	}
+	if !lastTrainerAt.IsZero() && time.Since(lastTrainerAt) < 10*time.Second {
+		meta.ExtraMetrics = map[string]float64{
+			"power_w":     float64(powerWatts),
+			"cadence_rpm": float64(cadenceRPM),
+		}
+	}
 	if hrDev != nil {
-		meta.HRDevice = &workout.DeviceMeta{ID: hrDev.ID, Name: hrDev.Name}
+		meta.HRDevice = &workout.DeviceMeta{ID: hrDev.ID, Name: hrDev.Name, BatteryPct: cfg.HRBatteryPct}
 	}
 	if fanDev != nil {
 		host := fanDev.IP
@@ -314,14 +351,20 @@ func (b *Bridge) Snapshot() State {
 	cfg := b.cfg
 	hrDev := b.hrDev
 	fanDev := b.fanDev
+	trainerDev := b.trainerDev
 	workoutRec := b.workoutRec
 	lastEKGAt := b.lastEKGAt
 	statusMsg := b.statusMsg
 	errMsg := b.errMsg
 	bleScanning := b.bleScanning
 	fanScanning := b.fanScanning
+	trainerScanning := b.trainerScanning
 	bleErr := b.bleErr
 	fanErr := b.fanErr
+	trainerErr := b.trainerErr
+	powerWatts := b.powerWatts
+	cadenceRPM := b.cadenceRPM
+	lastTrainerAt := b.lastTrainerAt
 	tel := b.telemetry
 	discHR := make([]DiscoveredHR, len(b.discoveredHR))
 	for i, d := range b.discoveredHR {
@@ -339,11 +382,24 @@ func (b *Bridge) Snapshot() State {
 		}
 		discFan[i] = DiscoveredFan{ID: d.ID, Name: name, IP: d.IP, Port: d.Port, Model: d.Model}
 	}
+	discTrainers := make([]DiscoveredTrainer, len(b.discoveredTrainers))
+	for i, d := range b.discoveredTrainers {
+		name := d.Name
+		if name == "" {
+			name = d.ID
+		}
+		discTrainers[i] = DiscoveredTrainer{ID: d.ID, Name: name, RSSI: d.RSSI, Transport: d.Transport, DeviceType: d.DeviceType}
+	}
 	b.mu.RUnlock()
 
+	trainerConnected := !lastTrainerAt.IsZero() && time.Since(lastTrainerAt) < 10*time.Second
+
 	s := State{
-		Version: version.String(),
-		Mode:    string(control.ModeAuto),
+		Version:          version.String(),
+		Mode:             string(control.ModeAuto),
+		PowerWatts:       powerWatts,
+		CadenceRPM:       cadenceRPM,
+		TrainerConnected: trainerConnected,
 		Curve: CurveConfig{
 			MinHR:         cfg.MinHR,
 			MaxHR:         cfg.MaxHR,
@@ -353,12 +409,15 @@ func (b *Bridge) Snapshot() State {
 			Percentile:    cfg.Percentile,
 		},
 		Discovery: DiscoveryState{
-			BLEScanning: bleScanning,
-			FanScanning: fanScanning,
-			HRDevices:   discHR,
-			FanDevices:  discFan,
-			BLEError:    bleErr,
-			FanError:    fanErr,
+			BLEScanning:     bleScanning,
+			FanScanning:     fanScanning,
+			TrainerScanning: trainerScanning,
+			HRDevices:       discHR,
+			FanDevices:      discFan,
+			TrainerDevices:  discTrainers,
+			BLEError:        bleErr,
+			FanError:        fanErr,
+			TrainerError:    trainerErr,
 		},
 		StatusMsg: statusMsg,
 		ErrMsg:    errMsg,
@@ -372,8 +431,20 @@ func (b *Bridge) Snapshot() State {
 			name = hrDev.ID
 		}
 		s.HRDevice = &DeviceInfo{
-			ID:   hrDev.ID,
-			Name: name,
+			ID:         hrDev.ID,
+			Name:       name,
+			BatteryPct: cfg.HRBatteryPct,
+		}
+	}
+	if trainerDev != nil {
+		name := trainerDev.Name
+		if name == "" {
+			name = trainerDev.ID
+		}
+		s.TrainerDevice = &DeviceInfo{
+			ID:    trainerDev.ID,
+			Name:  name,
+			Model: trainerDev.DeviceType,
 		}
 	}
 	if fanDev != nil {
@@ -629,6 +700,43 @@ func (b *Bridge) SetHardware(hrSource domain.HeartRateSource, fanDisc domain.Fan
 	b.mu.Unlock()
 }
 
+// SetTrainerSource configures the smart trainer source (e.g. ANT+ FE-C / Bike Power).
+func (b *Bridge) SetTrainerSource(ts domain.TrainerSource) {
+	b.mu.Lock()
+	b.trainerSource = ts
+	b.mu.Unlock()
+}
+
+// SetTrainerDevice updates the active trainer device metadata and notifies subscribers.
+func (b *Bridge) SetTrainerDevice(dev *domain.TrainerDevice) {
+	b.mu.Lock()
+	if dev != nil {
+		cp := *dev
+		b.trainerDev = &cp
+	} else {
+		b.trainerDev = nil
+	}
+	b.mu.Unlock()
+	b.Notify()
+}
+
+// HandleTrainerReading records the latest power and cadence reading and notifies subscribers.
+func (b *Bridge) HandleTrainerReading(r domain.TrainerReading) {
+	b.mu.Lock()
+	if r.HasPower {
+		b.powerWatts = r.PowerWatts
+	}
+	if r.HasCadence {
+		b.cadenceRPM = r.CadenceRPM
+	}
+	b.lastTrainerAt = r.Timestamp
+	if b.lastTrainerAt.IsZero() {
+		b.lastTrainerAt = time.Now()
+	}
+	b.mu.Unlock()
+	b.Notify()
+}
+
 // SetOnDeviceSync registers a callback invoked when a device is connected or selected via the WebUI.
 func (b *Bridge) SetOnDeviceSync(fn func(hr *domain.HRDevice, fan *domain.FanDevice, cfg config.Config, fanCtrl domain.FanController)) {
 	b.mu.Lock()
@@ -648,12 +756,26 @@ func (b *Bridge) CancelHRStream() {
 	}
 }
 
-// StartScan starts a 15-second BLE HR and Shelly mDNS discovery scan and streams results via SSE.
+// StartScan starts a 15-second HR, trainer, and Shelly mDNS discovery scan across all transports.
 func (b *Bridge) StartScan() (State, error) {
+	return b.StartScanWithTransport("all")
+}
+
+// StartScanWithTransport starts a 15-second discovery scan filtered by HR/trainer transport ("all", "ble", "ant").
+func (b *Bridge) StartScanWithTransport(transport string) (State, error) {
+	transport = strings.ToLower(strings.TrimSpace(transport))
+	if transport != "" && transport != "all" && transport != "ble" && transport != "ant" {
+		return State{}, fmt.Errorf("invalid transport %q: must be all, ble, or ant", transport)
+	}
+
 	b.mu.Lock()
 	hrSource := b.hrSource
 	fanDisc := b.fanDisc
-	if hrSource == nil && fanDisc == nil {
+	trainerSource := b.trainerSource
+	if transport == "ble" {
+		trainerSource = nil
+	}
+	if hrSource == nil && fanDisc == nil && trainerSource == nil {
 		b.mu.Unlock()
 		return State{}, fmt.Errorf("device discovery is not configured")
 	}
@@ -664,10 +786,13 @@ func (b *Bridge) StartScan() (State, error) {
 	b.scanCancel = cancel
 	b.discoveredHR = nil
 	b.discoveredFan = nil
+	b.discoveredTrainers = nil
 	b.bleErr = ""
 	b.fanErr = ""
+	b.trainerErr = ""
 	b.bleScanning = hrSource != nil
 	b.fanScanning = fanDisc != nil
+	b.trainerScanning = trainerSource != nil
 	b.mu.Unlock()
 
 	if prevCancel != nil {
@@ -678,13 +803,26 @@ func (b *Bridge) StartScan() (State, error) {
 	var bleCh <-chan domain.HRDevice
 	var bleErr error
 	if hrSource != nil {
-		bleCh, bleErr = hrSource.Scan(scanCtx)
+		type transportScanner interface {
+			ScanTransport(ctx context.Context, transport string) (<-chan domain.HRDevice, error)
+		}
+		if ts, ok := hrSource.(transportScanner); ok && transport != "" && transport != "all" {
+			bleCh, bleErr = ts.ScanTransport(scanCtx, transport)
+		} else {
+			bleCh, bleErr = hrSource.Scan(scanCtx)
+		}
 	}
 
 	var fanCh <-chan domain.FanDevice
 	var fanErr error
 	if fanDisc != nil {
 		fanCh, fanErr = fanDisc.Scan(scanCtx)
+	}
+
+	var trainerCh <-chan domain.TrainerDevice
+	var trainerErr error
+	if trainerSource != nil {
+		trainerCh, trainerErr = trainerSource.Scan(scanCtx)
 	}
 
 	b.mu.Lock()
@@ -705,6 +843,12 @@ func (b *Bridge) StartScan() (State, error) {
 	} else if fanCh == nil {
 		b.fanScanning = false
 	}
+	if trainerErr != nil {
+		b.trainerScanning = false
+		b.trainerErr = trainerErr.Error()
+	} else if trainerCh == nil {
+		b.trainerScanning = false
+	}
 	b.mu.Unlock()
 	b.Notify()
 
@@ -713,6 +857,9 @@ func (b *Bridge) StartScan() (State, error) {
 	}
 	if fanCh != nil {
 		go b.consumeFanScan(gen, fanCh)
+	}
+	if trainerCh != nil {
+		go b.consumeTrainerScan(gen, trainerCh)
 	}
 
 	return b.Snapshot(), nil
@@ -776,6 +923,35 @@ func (b *Bridge) consumeFanScan(gen uint64, ch <-chan domain.FanDevice) {
 	b.Notify()
 }
 
+func (b *Bridge) consumeTrainerScan(gen uint64, ch <-chan domain.TrainerDevice) {
+	for dev := range ch {
+		b.mu.Lock()
+		if b.scanGen != gen {
+			b.mu.Unlock()
+			return
+		}
+		found := false
+		for i := range b.discoveredTrainers {
+			if b.discoveredTrainers[i].ID == dev.ID {
+				b.discoveredTrainers[i] = dev
+				found = true
+				break
+			}
+		}
+		if !found {
+			b.discoveredTrainers = append(b.discoveredTrainers, dev)
+		}
+		b.mu.Unlock()
+		b.Notify()
+	}
+	b.mu.Lock()
+	if b.scanGen == gen {
+		b.trainerScanning = false
+	}
+	b.mu.Unlock()
+	b.Notify()
+}
+
 // StopScan cancels any active discovery scan and notifies subscribers.
 func (b *Bridge) StopScan() State {
 	b.mu.Lock()
@@ -784,12 +960,103 @@ func (b *Bridge) StopScan() State {
 	b.scanGen++
 	b.bleScanning = false
 	b.fanScanning = false
+	b.trainerScanning = false
 	b.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
 	b.Notify()
 	return b.Snapshot()
+}
+
+// ConnectTrainer connects to a smart trainer by ID, persists it, and streams power/cadence readings.
+func (b *Bridge) ConnectTrainer(id string) (State, error) {
+	if id == "" {
+		return State{}, fmt.Errorf("device id is required")
+	}
+
+	b.mu.Lock()
+	ts := b.trainerSource
+	if ts == nil {
+		b.mu.Unlock()
+		return State{}, fmt.Errorf("trainer source is not configured")
+	}
+	dev := domain.TrainerDevice{ID: id, Name: id}
+	for _, d := range b.discoveredTrainers {
+		if d.ID == id {
+			dev = d
+			break
+		}
+	}
+	if dev.Name == "" {
+		dev.Name = dev.ID
+	}
+	scanCancel := b.scanCancel
+	b.scanCancel = nil
+	b.scanGen++
+	b.bleScanning = false
+	b.fanScanning = false
+	b.trainerScanning = false
+	prevCancel := b.trainerStreamCancel
+	b.trainerStreamCancel = nil
+	b.trainerStreamGen++
+	streamGen := b.trainerStreamGen
+	b.mu.Unlock()
+
+	if scanCancel != nil {
+		scanCancel()
+	}
+	if prevCancel != nil {
+		prevCancel()
+	}
+
+	connCtx, cancel := context.WithCancel(b.ctx)
+	ch, err := ts.Connect(connCtx, dev.ID)
+	if err != nil {
+		cancel()
+		return State{}, fmt.Errorf("connect trainer %s: %w", dev.ID, err)
+	}
+
+	b.mu.Lock()
+	b.trainerStreamCancel = cancel
+	cp := dev
+	b.trainerDev = &cp
+	b.cfg.TrainerDeviceID = dev.ID
+	b.cfg.TrainerDeviceName = dev.Name
+	b.errMsg = ""
+	b.statusMsg = fmt.Sprintf("Connected Trainer: %s", dev.Name)
+	cfg := b.cfg
+	cfgPath := b.cfgPath
+	b.mu.Unlock()
+
+	if cfgPath != "" {
+		if err := config.Save(cfgPath, cfg); err != nil {
+			return State{}, fmt.Errorf("save config: %w", err)
+		}
+	}
+
+	go func() {
+		for {
+			select {
+			case <-connCtx.Done():
+				return
+			case r, ok := <-ch:
+				if !ok {
+					b.mu.Lock()
+					if b.trainerStreamGen == streamGen {
+						b.statusMsg = "Trainer stream closed"
+					}
+					b.mu.Unlock()
+					b.Notify()
+					return
+				}
+				b.HandleTrainerReading(r)
+			}
+		}
+	}()
+
+	b.Notify()
+	return b.Snapshot(), nil
 }
 
 // ConnectHR connects to a BLE heart rate monitor by ID, persists it, and streams readings into the control loop.
@@ -979,6 +1246,9 @@ func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRD
 				b.reconnectHRLoop(connCtx, gen, dev)
 				return
 			}
+			if r.BatteryPct != nil {
+				b.updateHRBattery(*r.BatteryPct)
+			}
 			b.mu.RLock()
 			loop := b.loop
 			ctx := b.ctx
@@ -988,6 +1258,25 @@ func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRD
 			}
 			b.Notify()
 		}
+	}
+}
+
+func (b *Bridge) updateHRBattery(pct int) {
+	if pct < 0 || pct > 100 {
+		return
+	}
+	b.mu.Lock()
+	changed := b.cfg.HRBatteryPct == nil || *b.cfg.HRBatteryPct != pct
+	if changed {
+		v := pct
+		b.cfg.HRBatteryPct = &v
+	}
+	cfg := b.cfg
+	cfgPath := b.cfgPath
+	b.mu.Unlock()
+
+	if changed && cfgPath != "" {
+		_ = config.Save(cfgPath, cfg)
 	}
 }
 

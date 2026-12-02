@@ -89,12 +89,24 @@
             <span id="eff-bpm" class="mid-num">--</span>
             <span id="eff-label" class="metric-sub">P80 (0/120s)</span>
           </div>
+          <div>
+            <span id="live-power" class="mid-num">--</span>
+            <span class="metric-sub">Power (W)</span>
+          </div>
+          <div>
+            <span id="live-cadence" class="mid-num">--</span>
+            <span class="metric-sub">Cadence (RPM)</span>
+          </div>
         </div>
 
         <dl class="device-list">
           <div>
             <dt>HR Sensor</dt>
             <dd id="hr-device-name">None selected</dd>
+          </div>
+          <div>
+            <dt>Smart Trainer</dt>
+            <dd id="trainer-device-name">None selected</dd>
           </div>
           <div>
             <dt>Fan Dimmer</dt>
@@ -251,10 +263,15 @@
 
     <div class="discovery-toolbar">
       <div class="discovery-actions">
+        <div class="segmented" role="group" aria-label="Search transport">
+          <button id="scan-transport-all" type="button" class="seg-btn" data-transport="all" aria-pressed="true">All</button>
+          <button id="scan-transport-ble" type="button" class="seg-btn" data-transport="ble" aria-pressed="false">Bluetooth</button>
+          <button id="scan-transport-ant" type="button" class="seg-btn" data-transport="ant" aria-pressed="false">ANT+</button>
+        </div>
         <button id="scan-devices-btn" type="button" class="btn btn-primary" autofocus>Scan Devices</button>
         <button id="stop-scan-btn" type="button" class="btn btn-ghost" hidden>Stop Scan</button>
       </div>
-      <span id="scan-status-text" class="muted" aria-live="polite">Scan for nearby BLE heart rate straps and Shelly dimmers on your LAN.</span>
+      <span id="scan-status-text" class="muted" aria-live="polite">Choose All, Bluetooth, or ANT+ and scan for your HR sensor, trainer, and fan.</span>
     </div>
 
     <p id="devices-error" class="dialog-error" role="status" aria-live="polite"></p>
@@ -262,15 +279,23 @@
     <div class="discovery-columns">
       <section class="discovery-pane" aria-labelledby="disc-hr-heading">
         <div class="discovery-pane-head">
-          <h3 id="disc-hr-heading">BLE Heart Rate Monitors</h3>
+          <h3 id="disc-hr-heading">Heart Rate Sensor</h3>
           <span id="disc-hr-badge" class="badge badge-muted">Idle</span>
         </div>
         <ul id="disc-hr-list" class="discovery-list"></ul>
       </section>
 
+      <section class="discovery-pane" aria-labelledby="disc-trainer-heading">
+        <div class="discovery-pane-head">
+          <h3 id="disc-trainer-heading">Smart Trainer</h3>
+          <span id="disc-trainer-badge" class="badge badge-muted">Idle</span>
+        </div>
+        <ul id="disc-trainer-list" class="discovery-list"></ul>
+      </section>
+
       <section class="discovery-pane" aria-labelledby="disc-fan-heading">
         <div class="discovery-pane-head">
-          <h3 id="disc-fan-heading">Shelly Dimmers (mDNS)</h3>
+          <h3 id="disc-fan-heading">Fan Dimmer (mDNS)</h3>
           <span id="disc-fan-badge" class="badge badge-muted">Idle</span>
         </div>
         <ul id="disc-fan-list" class="discovery-list"></ul>

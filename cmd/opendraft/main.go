@@ -149,23 +149,27 @@ func run(args []string) error {
 	}
 
 	var hrSource domain.HeartRateSource
+	var trainerSource domain.TrainerSource
 	var fanDisc domain.FanDiscoverer
 	var fanFactory tui.FanFactory
 
 	if *mockFlag {
 		hrSource = &mockHRSource{}
+		trainerSource = &mockTrainerSource{}
 		fanDisc = &mockFanDiscoverer{}
 		fanFactory = func(dev domain.FanDevice) domain.FanController {
 			return &mockFanController{dev: dev}
 		}
 	} else {
 		bleSrc := ble.NewSource().WithTelemetry(telMgr)
-		antSrc := ant.NewSource()
+		antRadio := ant.NewRadio()
 		hrSource = multi.New(
 			multi.NamedSource{Name: "ble", Source: bleSrc},
-			multi.NamedSource{Name: "ant", Source: antSrc},
+			multi.NamedSource{Name: "ant", Source: antRadio.HRSource()},
 		)
+		trainerSource = antRadio.TrainerSource()
 		defer func() { _ = hrSource.Close() }()
+		defer func() { _ = antRadio.Close() }()
 		fanDisc = shelly.NewDiscoverer()
 		fanFactory = func(dev domain.FanDevice) domain.FanController {
 			return shelly.NewClient(dev).WithTelemetry(telMgr)
@@ -180,6 +184,7 @@ func run(args []string) error {
 		bridge.SetHardware(hrSource, fanDisc, func(dev domain.FanDevice) domain.FanController {
 			return fanFactory(dev)
 		})
+		bridge.SetTrainerSource(trainerSource)
 		if webAddr != "" {
 			boundAddr, _, err := web.StartServer(ctx, webAddr, bridge)
 			if err != nil {
@@ -196,6 +201,11 @@ func run(args []string) error {
 	}
 
 	if *headlessFlag {
+		if cfg.TrainerDeviceID != "" && bridge != nil {
+			if _, err := bridge.ConnectTrainer(cfg.TrainerDeviceID); err != nil {
+				fmt.Fprintf(os.Stderr, "opendraft: trainer connect failed: %v\n", err)
+			}
+		}
 		return runHeadless(ctx, hrSource, fanDisc, fanFactory, cfg, *mockFlag, bridge, telMgr)
 	}
 
@@ -505,6 +515,46 @@ func syntheticPQRST(phase float64) int32 {
 }
 
 func (m *mockHRSource) Close() error { return nil }
+
+type mockTrainerSource struct{}
+
+func (m *mockTrainerSource) Scan(ctx context.Context) (<-chan domain.TrainerDevice, error) {
+	ch := make(chan domain.TrainerDevice, 1)
+	go func() {
+		defer close(ch)
+		select {
+		case <-ctx.Done():
+		case ch <- domain.TrainerDevice{ID: "fec:12345", Name: "Mock Smart Trainer", RSSI: -52, Transport: "ant", DeviceType: "fec"}:
+		}
+	}()
+	return ch, nil
+}
+
+func (m *mockTrainerSource) Connect(ctx context.Context, _ string) (<-chan domain.TrainerReading, error) {
+	ch := make(chan domain.TrainerReading, 1)
+	go func() {
+		defer close(ch)
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for i := 0; ; i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				ch <- domain.TrainerReading{
+					PowerWatts: 210 + (i%20)*3,
+					CadenceRPM: 88 + (i % 7),
+					HasPower:   true,
+					HasCadence: true,
+					Timestamp:  now,
+				}
+			}
+		}
+	}()
+	return ch, nil
+}
+
+func (m *mockTrainerSource) Close() error { return nil }
 
 type mockFanDiscoverer struct{}
 

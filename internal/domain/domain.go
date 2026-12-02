@@ -15,8 +15,9 @@ type HRDevice struct {
 
 // HRReading represents a single heart rate measurement in beats per minute.
 type HRReading struct {
-	BPM       uint8
-	Timestamp time.Time
+	BPM        uint8
+	BatteryPct *int
+	Timestamp  time.Time
 }
 
 // EKGPacket represents a batch of raw EKG samples (in microvolts) from a sensor
@@ -73,4 +74,29 @@ type LeadingEdgeConfigurer interface {
 // SpeedMapper translates a heart rate (BPM) into a target fan speed percentage (0..100).
 type SpeedMapper interface {
 	Map(bpm uint8) int
+}
+
+// TrainerDevice represents a discovered smart trainer or power meter (e.g. ANT+ FE-C / Bike Power).
+type TrainerDevice struct {
+	ID         string
+	Name       string
+	RSSI       int16
+	Transport  string // "ant", etc.
+	DeviceType string // "fec" or "power"
+}
+
+// TrainerReading represents a live power and cadence measurement from a smart trainer.
+type TrainerReading struct {
+	PowerWatts int
+	CadenceRPM int
+	HasPower   bool
+	HasCadence bool
+	Timestamp  time.Time
+}
+
+// TrainerSource discovers and streams live power and cadence measurements from smart trainers.
+type TrainerSource interface {
+	Scan(ctx context.Context) (<-chan TrainerDevice, error)
+	Connect(ctx context.Context, deviceID string) (<-chan TrainerReading, error)
+	Close() error
 }

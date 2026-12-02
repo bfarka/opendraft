@@ -22,10 +22,11 @@ const (
 
 // DeviceMeta describes a sensor or fan device associated with a workout.
 type DeviceMeta struct {
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
-	Host  string `json:"host,omitempty"`
-	Model string `json:"model,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Model      string `json:"model,omitempty"`
+	BatteryPct *int   `json:"battery_pct,omitempty"`
 }
 
 // CurveMeta records the HR-to-fan mapping configuration active at workout start.

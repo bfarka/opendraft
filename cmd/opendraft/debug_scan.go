@@ -57,21 +57,39 @@ func runDebugScan() error {
 		}
 	}()
 
-	// 2. ANT+ USB scan
+	// 2. ANT+ USB scan (HR + Smart Trainers)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		antSrc := ant.NewSource()
-		defer func() { _ = antSrc.Close() }()
-		ch, err := antSrc.Scan(ctx)
+		radio := ant.NewRadio()
+		defer func() { _ = radio.Close() }()
+
+		hrCh, err := radio.HRSource().Scan(ctx)
 		if err != nil {
 			fmt.Printf("[ANT+] %v\n", err)
 			return
 		}
-		fmt.Println("[ANT+] USB stick opened, scanning for HR straps...")
-		for d := range ch {
-			fmt.Printf("[ANT+] id=%s name=%q rssi=%d\n", d.ID, d.Name, d.RSSI)
+		trCh, trErr := radio.TrainerSource().Scan(ctx)
+		fmt.Println("[ANT+] USB stick opened, scanning for HR straps & smart trainers...")
+
+		var antWg sync.WaitGroup
+		antWg.Add(1)
+		go func() {
+			defer antWg.Done()
+			for d := range hrCh {
+				fmt.Printf("[ANT+ HR] id=%s name=%q rssi=%d\n", d.ID, d.Name, d.RSSI)
+			}
+		}()
+		if trErr == nil {
+			antWg.Add(1)
+			go func() {
+				defer antWg.Done()
+				for d := range trCh {
+					fmt.Printf("[ANT+ Trainer] id=%s type=%s name=%q rssi=%d\n", d.ID, d.DeviceType, d.Name, d.RSSI)
+				}
+			}()
 		}
+		antWg.Wait()
 	}()
 
 	// 3. mDNS scan for Shelly (_http._tcp and _shelly._tcp)

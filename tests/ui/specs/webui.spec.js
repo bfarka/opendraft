@@ -152,14 +152,22 @@ test.describe('opendraft WebUI', () => {
     const dialog = page.locator('#devices-dialog');
     await expect(dialog).toBeVisible();
 
+    // Transport selector should default to All and allow switching to Bluetooth / ANT+
+    const antBtn = page.locator('#scan-transport-ant');
+    await expect(page.locator('#scan-transport-all')).toHaveAttribute('aria-pressed', 'true');
+    await antBtn.click();
+    await expect(antBtn).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#scan-transport-all').click();
+
     // Trigger scan if not already auto-started
     const scanBtn = page.locator('#scan-devices-btn');
     if (await scanBtn.isEnabled()) {
       await scanBtn.click();
     }
 
-    // Mock HR (TICKR + Polar H10) and Shelly devices should appear
+    // Mock HR (TICKR + Polar H10), Smart Trainer, and Shelly devices should appear
     await expect(page.locator('#disc-hr-list .discovery-item')).toHaveCount(2);
+    await expect(page.locator('#disc-trainer-list .discovery-item')).toHaveCount(1);
     await expect(page.locator('#disc-fan-list .discovery-item')).toHaveCount(1);
 
     await page.locator('#close-devices-btn').click();

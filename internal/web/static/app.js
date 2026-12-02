@@ -22,7 +22,10 @@
     liveBpm: $('live-bpm'),
     effBpm: $('eff-bpm'),
     effLabel: $('eff-label'),
+    livePower: $('live-power'),
+    liveCadence: $('live-cadence'),
     hrDeviceName: $('hr-device-name'),
+    trainerDeviceName: $('trainer-device-name'),
     fanDeviceName: $('fan-device-name'),
     lastHrAge: $('last-hr-age'),
     historyMeta: $('history-meta'),
@@ -56,11 +59,16 @@
     closeDevicesBtn: $('close-devices-btn'),
     scanDevicesBtn: $('scan-devices-btn'),
     stopScanBtn: $('stop-scan-btn'),
+    scanTransportAll: $('scan-transport-all'),
+    scanTransportBle: $('scan-transport-ble'),
+    scanTransportAnt: $('scan-transport-ant'),
     scanStatusText: $('scan-status-text'),
     devicesError: $('devices-error'),
     discHrBadge: $('disc-hr-badge'),
+    discTrainerBadge: $('disc-trainer-badge'),
     discFanBadge: $('disc-fan-badge'),
     discHrList: $('disc-hr-list'),
+    discTrainerList: $('disc-trainer-list'),
     discFanList: $('disc-fan-list'),
     tabLiveBtn: $('tab-live-btn'),
     tabWorkoutsBtn: $('tab-workouts-btn'),
@@ -86,6 +94,7 @@
   let latestState = null;
   let sliderDragging = false;
   let curveInitialized = false;
+  let selectedScanTransport = 'all';
   let selectedWorkoutId = null;
   const EKG_WINDOW_SAMPLES = 520; // ~4s at 130 Hz
   const ekgBuffer = [];
@@ -192,12 +201,23 @@
     els.effLabel.textContent = `P${pct} (${st.window_count || 0}/${winSec}s)`;
 
     if (st.hr_device) {
-      els.hrDeviceName.textContent = st.hr_device.name || st.hr_device.id;
+      const bat = st.hr_device.battery_pct != null ? ` (Battery ${st.hr_device.battery_pct}%)` : '';
+      els.hrDeviceName.textContent = `${st.hr_device.name || st.hr_device.id}${bat}`;
     } else {
       els.hrDeviceName.textContent = 'None selected';
     }
     if (els.hrReconnectBtn) {
       els.hrReconnectBtn.hidden = !(st.hr_device && !st.hr_connected);
+    }
+
+    if (els.livePower) {
+      els.livePower.textContent = st.trainer_connected ? String(st.power_watts || 0) : '--';
+    }
+    if (els.liveCadence) {
+      els.liveCadence.textContent = st.trainer_connected ? String(st.cadence_rpm || 0) : '--';
+    }
+    if (els.trainerDeviceName) {
+      els.trainerDeviceName.textContent = st.trainer_device ? (st.trainer_device.name || st.trainer_device.id) : 'None selected';
     }
 
     if (st.fan_device) {
@@ -470,8 +490,9 @@
   function renderDiscovery(st) {
     const disc = st.discovery || {};
     const bleScanning = Boolean(disc.ble_scanning);
+    const trainerScanning = Boolean(disc.trainer_scanning);
     const fanScanning = Boolean(disc.fan_scanning);
-    const anyScanning = bleScanning || fanScanning;
+    const anyScanning = bleScanning || trainerScanning || fanScanning;
 
     els.scanDevicesBtn.disabled = anyScanning;
     els.scanDevicesBtn.textContent = anyScanning ? 'Scanning…' : 'Scan Devices';
@@ -484,6 +505,9 @@
     }
 
     setBadge(els.discHrBadge, bleScanning ? 'Scanning…' : 'Idle', bleScanning ? 'brand' : 'muted');
+    if (els.discTrainerBadge) {
+      setBadge(els.discTrainerBadge, trainerScanning ? 'Scanning…' : 'Idle', trainerScanning ? 'brand' : 'muted');
+    }
     setBadge(els.discFanBadge, fanScanning ? 'Scanning…' : 'Idle', fanScanning ? 'brand' : 'muted');
 
     // HR devices list
@@ -543,6 +567,68 @@
           li.appendChild(btn);
         }
         els.discHrList.appendChild(li);
+      }
+    }
+
+    // Smart Trainers list
+    if (els.discTrainerList) {
+      els.discTrainerList.replaceChildren();
+      const trainers = disc.trainer_devices || [];
+      if (disc.trainer_error) {
+        const li = document.createElement('li');
+        li.className = 'discovery-empty';
+        li.textContent = `ANT+ trainer error: ${disc.trainer_error}`;
+        els.discTrainerList.appendChild(li);
+      } else if (trainers.length === 0) {
+        const li = document.createElement('li');
+        li.className = 'discovery-empty';
+        li.textContent = trainerScanning ? 'Listening for ANT+ FE-C / Power trainers…' : 'No smart trainers found yet.';
+        els.discTrainerList.appendChild(li);
+      } else {
+        for (const dev of trainers) {
+          const li = document.createElement('li');
+          li.className = 'discovery-item';
+
+          const info = document.createElement('div');
+          info.className = 'discovery-item-info';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'discovery-item-name';
+          nameEl.textContent = dev.name || dev.id;
+          const metaEl = document.createElement('span');
+          metaEl.className = 'discovery-item-meta';
+          const typeLabel = dev.device_type ? `[${dev.device_type.toUpperCase()}] ` : '';
+          metaEl.textContent = `${typeLabel}${dev.rssi} dBm`;
+          info.append(nameEl, metaEl);
+          li.appendChild(info);
+
+          const isConnected = Boolean(st.trainer_device && st.trainer_device.id === dev.id && st.trainer_connected);
+          if (isConnected) {
+            const badge = document.createElement('span');
+            badge.className = 'badge badge-ok';
+            badge.textContent = 'Connected';
+            li.appendChild(badge);
+          } else {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-primary btn-sm';
+            btn.textContent = 'Connect';
+            btn.addEventListener('click', async () => {
+              els.devicesError.textContent = '';
+              btn.disabled = true;
+              btn.textContent = 'Connecting…';
+              try {
+                const next = await postJSON('/api/devices/trainer', { id: dev.id });
+                render(next);
+              } catch (err) {
+                els.devicesError.textContent = err.message;
+                btn.disabled = false;
+                btn.textContent = 'Connect';
+              }
+            });
+            li.appendChild(btn);
+          }
+          els.discTrainerList.appendChild(li);
+        }
       }
     }
 
@@ -606,11 +692,24 @@
     }
   }
 
+  function setScanTransport(transport) {
+    selectedScanTransport = transport || 'all';
+    for (const btn of [els.scanTransportAll, els.scanTransportBle, els.scanTransportAnt]) {
+      if (!btn) continue;
+      btn.setAttribute('aria-pressed', String(btn.dataset.transport === selectedScanTransport));
+    }
+  }
+
+  for (const btn of [els.scanTransportAll, els.scanTransportBle, els.scanTransportAnt]) {
+    if (!btn) continue;
+    btn.addEventListener('click', () => setScanTransport(btn.dataset.transport));
+  }
+
   async function startDeviceScan() {
     els.devicesError.textContent = '';
     els.scanDevicesBtn.disabled = true;
     try {
-      const st = await postJSON('/api/scan');
+      const st = await postJSON('/api/scan', { transport: selectedScanTransport });
       render(st);
     } catch (err) {
       els.devicesError.textContent = err.message;
@@ -841,7 +940,10 @@
       `Duration ${formatDuration(sum.duration_s)}`,
       `${sum.sample_count || 0} samples`,
     ];
-    if (hdr.hr_device?.name) metaParts.push(hdr.hr_device.name);
+    if (hdr.hr_device?.name) {
+      const bat = hdr.hr_device.battery_pct != null ? ` (Battery ${hdr.hr_device.battery_pct}%)` : '';
+      metaParts.push(`${hdr.hr_device.name}${bat}`);
+    }
     if (hdr.fan_device?.name) metaParts.push(hdr.fan_device.name);
     els.workoutDetailMeta.textContent = metaParts.join(' · ');
 
@@ -858,6 +960,10 @@
     ];
     if (stats.power_w) {
       statItems.push(['Avg Power', `${Math.round(stats.power_w.avg)} W`]);
+      statItems.push(['Max Power', `${Math.round(stats.power_w.max)} W`]);
+    }
+    if (stats.cadence_rpm) {
+      statItems.push(['Avg Cadence', `${Math.round(stats.cadence_rpm.avg)} rpm`]);
     }
 
     els.workoutStatsGrid.innerHTML = '';
@@ -892,15 +998,23 @@
 
     const hrs = samples.map((s) => (s.metrics && s.metrics.hr_bpm) || 0);
     const fans = samples.map((s) => (s.metrics && s.metrics.fan_applied_pct) || 0);
+    const powers = samples.map((s) => (s.metrics && s.metrics.power_w) || 0);
+    const cadences = samples.map((s) => (s.metrics && s.metrics.cadence_rpm) || 0);
     const validHrs = hrs.filter((v) => v > 0);
+    const validPowers = powers.filter((v) => v > 0);
+    const validCadences = cadences.filter((v) => v > 0);
     const minHR = validHrs.length ? Math.max(40, Math.min(...validHrs) - 10) : 60;
     const maxHR = validHrs.length ? Math.min(230, Math.max(...validHrs) + 10) : 180;
     const hrRange = Math.max(10, maxHR - minHR);
+    const maxPower = validPowers.length ? Math.max(100, Math.ceil(Math.max(...validPowers) / 50) * 50) : 400;
+    const maxCadence = validCadences.length ? Math.max(100, Math.ceil(Math.max(...validCadences) / 20) * 20) : 120;
 
     const maxElapsed = Math.max(1, samples[samples.length - 1].elapsed_s || samples.length - 1);
     const xOf = (s) => pad.l + ((s.elapsed_s || 0) / maxElapsed) * pw;
     const yHR = (bpm) => pad.t + ph - ((Math.max(minHR, Math.min(maxHR, bpm)) - minHR) / hrRange) * ph;
     const yFan = (pct) => pad.t + ph - (Math.max(0, Math.min(100, pct)) / 100) * ph;
+    const yPower = (w) => pad.t + ph - (Math.max(0, Math.min(maxPower, w)) / maxPower) * ph;
+    const yCadence = (rpm) => pad.t + ph - (Math.max(0, Math.min(maxCadence, rpm)) / maxCadence) * ph;
 
     const grid = [0, 50, 100].map((pct) => {
       const y = yFan(pct).toFixed(1);
@@ -912,25 +1026,45 @@
 
     const fanPath = samples.map((s, i) => `${i === 0 ? 'M' : 'L'}${xOf(s).toFixed(1)},${yFan(fans[i]).toFixed(1)}`).join(' ');
 
-    const hrSegments = [];
-    let cur = [];
-    for (let i = 0; i < samples.length; i++) {
-      if (hrs[i] > 0) {
-        cur.push([xOf(samples[i]), yHR(hrs[i])]);
-      } else if (cur.length > 0) {
-        hrSegments.push(cur);
-        cur = [];
+    const buildSegmentedPaths = (vals, yFn, color, width) => {
+      const segs = [];
+      let seg = [];
+      for (let i = 0; i < samples.length; i++) {
+        if (vals[i] > 0) {
+          seg.push([xOf(samples[i]), yFn(vals[i])]);
+        } else if (seg.length > 0) {
+          segs.push(seg);
+          seg = [];
+        }
       }
-    }
-    if (cur.length > 0) hrSegments.push(cur);
+      if (seg.length > 0) segs.push(seg);
+      return segs.map((pts) => {
+        const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+        return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" />`;
+      }).join('');
+    };
 
-    const hrPaths = hrSegments.map((pts) => {
-      const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-      return `<path d="${d}" fill="none" stroke="var(--err)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`;
+    const hrPaths = buildSegmentedPaths(hrs, yHR, 'var(--err)', '2.2');
+    const powerPaths = validPowers.length ? buildSegmentedPaths(powers, yPower, 'var(--warn)', '1.8') : '';
+    const cadencePaths = validCadences.length ? buildSegmentedPaths(cadences, yCadence, 'var(--ok)', '1.6') : '';
+
+    const legendItems = [
+      { label: 'HR (bpm)', color: 'var(--err)' },
+      { label: 'Fan (%)', color: 'var(--brand)' },
+    ];
+    if (validPowers.length) legendItems.push({ label: `Power (0–${maxPower}W)`, color: 'var(--warn)' });
+    if (validCadences.length) legendItems.push({ label: `Cadence (0–${maxCadence}rpm)`, color: 'var(--ok)' });
+    const legend = legendItems.map((it, idx) => {
+      const lx = pad.l + idx * 125;
+      return `<rect x="${lx}" y="3" width="10" height="3" rx="1.5" fill="${it.color}" />
+              <text x="${lx + 14}" y="8" fill="var(--muted)" font-size="10">${it.label}</text>`;
     }).join('');
 
     svg.innerHTML = `${grid}
+      ${legend}
       <path d="${fanPath}" fill="none" stroke="var(--brand)" stroke-width="2" opacity="0.85" stroke-linejoin="round" />
+      ${powerPaths}
+      ${cadencePaths}
       ${hrPaths}
       <text x="${pad.l}" y="${H - 6}" fill="var(--muted)" font-size="11">0:00</text>
       <text x="${W - pad.r}" y="${H - 6}" text-anchor="end" fill="var(--muted)" font-size="11">${formatDuration(maxElapsed)}</text>`;

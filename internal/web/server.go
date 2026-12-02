@@ -199,7 +199,16 @@ func NewHandler(bridge *Bridge) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {
-		st, err := bridge.StartScan()
+		var body struct {
+			Transport string `json:"transport"`
+		}
+		if r.Body != nil && r.ContentLength != 0 {
+			if err := decodeJSON(r, &body); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+		st, err := bridge.StartScanWithTransport(body.Transport)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -236,6 +245,22 @@ func NewHandler(bridge *Bridge) http.Handler {
 			return
 		}
 		st, err := bridge.SelectFan(strings.TrimSpace(body.ID))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	mux.HandleFunc("POST /api/devices/trainer", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ID string `json:"id"`
+		}
+		if err := decodeJSON(r, &body); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		st, err := bridge.ConnectTrainer(strings.TrimSpace(body.ID))
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return

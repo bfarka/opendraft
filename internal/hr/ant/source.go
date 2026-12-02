@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/bfarka/opendraft/internal/domain"
@@ -13,98 +12,55 @@ import (
 
 // Source implements domain.HeartRateSource for ANT+ USB sticks.
 type Source struct {
-	open       Opener
-	resetDelay time.Duration
-
-	mu     sync.Mutex
-	active Transport
+	radio *Radio
 }
 
 // NewSource creates an ANT+ HeartRateSource backed by the default Linux usbfs opener.
 func NewSource() *Source {
-	return &Source{
-		open:       OpenUSBStick,
-		resetDelay: 250 * time.Millisecond,
-	}
+	return &Source{radio: NewRadio()}
 }
 
 // NewSourceWithOpener creates an ANT+ HeartRateSource with a custom Transport opener (useful for testing).
 func NewSourceWithOpener(open Opener) *Source {
-	return &Source{
-		open:       open,
-		resetDelay: 10 * time.Millisecond,
-	}
-}
-
-func (s *Source) setActive(tr Transport) {
-	s.mu.Lock()
-	old := s.active
-	s.active = tr
-	s.mu.Unlock()
-	if old != nil && old != tr {
-		_ = old.Close()
-	}
+	return &Source{radio: NewRadioWithOpener(open)}
 }
 
 // Close releases any active ANT+ USB transport.
 func (s *Source) Close() error {
-	s.mu.Lock()
-	tr := s.active
-	s.active = nil
-	s.mu.Unlock()
-	if tr != nil {
-		return tr.Close()
+	if s.radio == nil {
+		return nil
 	}
-	return nil
+	return s.radio.Close()
 }
 
 // Scan opens the ANT+ USB stick in continuous Rx scan mode and emits discovered ANT+ HR monitors.
 func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
-	tr, err := s.open(ctx)
+	frames, cancelScan, err := s.radio.subscribeScan(ctx)
 	if err != nil {
-		return nil, err
-	}
-	s.setActive(tr)
-
-	if err := s.configureHRMChannel(ctx, tr, 0, true); err != nil {
-		_ = tr.Close()
-		s.setActive(nil)
 		return nil, err
 	}
 
 	out := make(chan domain.HRDevice, 16)
 	go func() {
 		defer close(out)
-		defer func() {
-			_, _ = tr.Write(cmdCloseChannel(0))
-			_ = tr.Close()
-			s.mu.Lock()
-			if s.active == tr {
-				s.active = nil
-			}
-			s.mu.Unlock()
-		}()
+		defer cancelScan()
 
 		go func() {
 			<-ctx.Done()
-			_, _ = tr.Write(cmdCloseChannel(0))
-			_ = tr.Close()
+			cancelScan()
 		}()
 
 		seen := make(map[uint16]struct{})
-		readFrames(ctx, tr, func(f Frame) {
-			if f.MsgID != msgBroadcastData && f.MsgID != msgAcknowledgedData {
-				return
-			}
+		for f := range frames {
 			b, err := ParseHRBroadcast(f.Payload)
 			if err != nil || !b.HasExtID || b.DeviceNumber == 0 {
-				return
+				continue
 			}
 			if b.DeviceType != 0 && b.DeviceType != hrmDeviceType {
-				return
+				continue
 			}
 			if _, ok := seen[b.DeviceNumber]; ok {
-				return
+				continue
 			}
 			seen[b.DeviceNumber] = struct{}{}
 
@@ -121,8 +77,9 @@ func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
 			select {
 			case out <- dev:
 			case <-ctx.Done():
+				return
 			}
-		})
+		}
 	}()
 
 	return out, nil
@@ -135,90 +92,40 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		return nil, fmt.Errorf("ant: invalid HR device ID %q: must be 1..65535", deviceID)
 	}
 
-	tr, err := s.open(ctx)
+	frames, cancelCh, err := s.radio.openChannel(ctx, hrChannel, uint16(num), hrmDeviceType, hrmChannelPeriod)
 	if err != nil {
-		return nil, err
-	}
-	s.setActive(tr)
-
-	if err := s.configureHRMChannel(ctx, tr, uint16(num), false); err != nil {
-		_ = tr.Close()
-		s.setActive(nil)
 		return nil, err
 	}
 
 	out := make(chan domain.HRReading, 32)
 	go func() {
 		defer close(out)
-		defer func() {
-			_, _ = tr.Write(cmdCloseChannel(0))
-			_ = tr.Close()
-			s.mu.Lock()
-			if s.active == tr {
-				s.active = nil
-			}
-			s.mu.Unlock()
-		}()
+		defer cancelCh()
 
 		go func() {
 			<-ctx.Done()
-			_, _ = tr.Write(cmdCloseChannel(0))
-			_ = tr.Close()
+			cancelCh()
 		}()
 
-		readFrames(ctx, tr, func(f Frame) {
-			if f.MsgID != msgBroadcastData && f.MsgID != msgAcknowledgedData {
-				return
-			}
+		for f := range frames {
 			b, err := ParseHRBroadcast(f.Payload)
 			if err != nil || b.BPM == 0 {
-				return
+				continue
+			}
+			reading := domain.HRReading{BPM: b.BPM, Timestamp: time.Now()}
+			if b.HasBattery {
+				pct := b.BatteryPct
+				reading.BatteryPct = &pct
 			}
 			select {
-			case out <- domain.HRReading{BPM: b.BPM, Timestamp: time.Now()}:
+			case out <- reading:
 			case <-ctx.Done():
+				return
 			}
-		})
+		}
 	}()
 
 	return out, nil
-}
-
-func (s *Source) configureHRMChannel(ctx context.Context, tr Transport, deviceNum uint16, rxScan bool) error {
-	if _, err := tr.Write(cmdResetSystem()); err != nil {
-		return fmt.Errorf("ant: reset system: %w", err)
-	}
-	if s.resetDelay > 0 {
-		select {
-		case <-time.After(s.resetDelay):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-
-	cmds := [][]byte{
-		cmdSetNetworkKey(0),
-		cmdAssignChannel(0, 0x00, 0),
-		cmdSetChannelID(0, deviceNum, hrmDeviceType, 0),
-		cmdSetChannelPeriod(0, hrmChannelPeriod),
-		cmdSetChannelRFFreq(0, antPlusRFFreq),
-		cmdSetChannelTimeout(0, 0xFF),
-	}
-	if rxScan {
-		cmds = append(cmds, cmdLibConfig(libConfigAll), cmdOpenRxScanMode())
-	} else {
-		cmds = append(cmds, cmdOpenChannel(0))
-	}
-
-	for _, cmd := range cmds {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if _, err := tr.Write(cmd); err != nil {
-			return fmt.Errorf("ant: write config command: %w", err)
-		}
-	}
-	return nil
 }
 
 func readFrames(ctx context.Context, r io.Reader, onFrame func(Frame)) {

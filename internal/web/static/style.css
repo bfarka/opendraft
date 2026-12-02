@@ -448,7 +448,8 @@ input:focus-visible {
 
 .hr-metrics {
   display: flex;
-  gap: 2rem;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
   align-items: baseline;
   margin-bottom: 1.1rem;
 }
@@ -590,7 +591,7 @@ dialog::backdrop {
 }
 
 .devices-dialog {
-  width: min(94vw, 48rem);
+  width: min(94vw, 64rem);
   max-height: 88dvh;
   padding: 1.25rem;
   border: 1px solid var(--border);
@@ -611,18 +612,19 @@ dialog::backdrop {
 
 .discovery-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
 
 .discovery-columns {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
   margin-top: 0.5rem;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 840px) {
   .discovery-columns {
     grid-template-columns: 1fr;
   }
