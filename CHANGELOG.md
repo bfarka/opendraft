@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.14.1](https://github.com/bfarka/opendraft/compare/v1.14.0...v1.14.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **web:** improve EKG horizontal spacing and HiDPI canvas scaling ([e96ab0d](https://github.com/bfarka/opendraft/commit/e96ab0dae4ba8323a9cb7d18f179122fa64b3fca))
+* **web:** improve EKG horizontal spacing and HiDPI canvas scaling ([aaa044b](https://github.com/bfarka/opendraft/commit/aaa044b9a5d963464b7f15cb7fa8d7f07fff5226))
+
 ## [1.14.0](https://github.com/bfarka/opendraft/compare/v1.13.1...v1.14.0) (2026-12-02)
 
 
