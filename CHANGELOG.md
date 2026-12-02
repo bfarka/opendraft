@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.8.0](https://github.com/bfarka/opendraft/compare/v1.7.1...v1.8.0) (2026-12-02)
+
+
+### Features
+
+* **otel:** add on-demand Dynatrace OTLP ingestion and fix BLE reconnect ([fa0382f](https://github.com/bfarka/opendraft/commit/fa0382fc54087b78036cf4bd8a7053dc1455fdee))
+* **otel:** on-demand Dynatrace OTLP ingestion & BLE auto-reconnect ([29f7923](https://github.com/bfarka/opendraft/commit/29f79230ee93340979732d21bda8976fd9bd7534))
+
+
+### Bug Fixes
+
+* **ant:** bound frame payload length during decode ([353b3df](https://github.com/bfarka/opendraft/commit/353b3df5dea1378b1343c89fe8df5a185f1829ed))
+
 ## [1.7.1](https://github.com/bfarka/opendraft/compare/v1.7.0...v1.7.1) (2026-12-01)
 
 
