@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.13.1](https://github.com/bfarka/opendraft/compare/v1.13.0...v1.13.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **ble:** filter off-strap and zero-BPM heart rate readings ([48126d6](https://github.com/bfarka/opendraft/commit/48126d671f32dc122428164159e949fa6d8ad408))
+* **ble:** filter off-strap and zero-BPM heart rate readings ([4333e0f](https://github.com/bfarka/opendraft/commit/4333e0f2cada909ad8b5c019247dae99b494d0ef))
+* **control:** backfill adjacent empty slot on same-second HR jitter ([32fc3eb](https://github.com/bfarka/opendraft/commit/32fc3eb115cf1c2d9b4694bfcf0db8442730718b))
+* **control:** backfill adjacent empty slot on same-second HR jitter ([91f4375](https://github.com/bfarka/opendraft/commit/91f43753389f9d519ca4314869d4fafea225892c))
+* **control:** backfill adjacent empty slot on same-second HR jitter ([9bf0652](https://github.com/bfarka/opendraft/commit/9bf06526dd5da661e26af9fd565c51b5fbd2f8f9))
+* **control:** backfill adjacent empty slot on same-second HR jitter ([4153dca](https://github.com/bfarka/opendraft/commit/4153dcac8834760df73bb322e67b88ae0af3efa8))
+
 ## [1.13.0](https://github.com/bfarka/opendraft/compare/v1.12.1...v1.13.0) (2026-12-02)
 
 
