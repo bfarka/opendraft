@@ -448,7 +448,8 @@ input:focus-visible {
 
 .hr-metrics {
   display: flex;
-  gap: 2rem;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
   align-items: baseline;
   margin-bottom: 1.1rem;
 }
