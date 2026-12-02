@@ -39,6 +39,11 @@ func New(sources ...NamedSource) *Source {
 // If at least one source starts scanning, errors from other unavailable sources (e.g., no ANT+ stick)
 // are ignored. Only if all sources fail does Scan return an error.
 func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
+	return s.ScanTransport(ctx, "")
+}
+
+// ScanTransport runs Scan on either all sources ("" / "all") or a specific transport ("ble", "ant").
+func (s *Source) ScanTransport(ctx context.Context, transport string) (<-chan domain.HRDevice, error) {
 	if len(s.sources) == 0 {
 		return nil, errors.New("multi: no heart rate sources configured")
 	}
@@ -52,6 +57,9 @@ func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
 	var errs []error
 
 	for _, ns := range s.sources {
+		if transport != "" && transport != "all" && ns.Name != transport {
+			continue
+		}
 		ch, err := ns.Source.Scan(ctx)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", ns.Name, err))

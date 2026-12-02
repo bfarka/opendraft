@@ -199,7 +199,16 @@ func NewHandler(bridge *Bridge) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {
-		st, err := bridge.StartScan()
+		var body struct {
+			Transport string `json:"transport"`
+		}
+		if r.Body != nil && r.ContentLength != 0 {
+			if err := decodeJSON(r, &body); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+		st, err := bridge.StartScanWithTransport(body.Transport)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return

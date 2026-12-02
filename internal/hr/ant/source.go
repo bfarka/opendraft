@@ -112,8 +112,13 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 			if err != nil || b.BPM == 0 {
 				continue
 			}
+			reading := domain.HRReading{BPM: b.BPM, Timestamp: time.Now()}
+			if b.HasBattery {
+				pct := b.BatteryPct
+				reading.BatteryPct = &pct
+			}
 			select {
-			case out <- domain.HRReading{BPM: b.BPM, Timestamp: time.Now()}:
+			case out <- reading:
 			case <-ctx.Done():
 				return
 			}

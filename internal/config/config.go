@@ -16,6 +16,7 @@ import (
 type Config struct {
 	HRDeviceID          string `json:"hr_device_id,omitempty"`
 	HRDeviceName        string `json:"hr_device_name,omitempty"`
+	HRBatteryPct        *int   `json:"hr_battery_pct,omitempty"`
 	BLEDeviceID         string `json:"ble_device_id,omitempty"`
 	BLEDeviceName       string `json:"ble_device_name,omitempty"`
 	TrainerDeviceID     string `json:"trainer_device_id,omitempty"`

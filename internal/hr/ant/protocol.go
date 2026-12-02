@@ -187,6 +187,8 @@ func (d *FrameDecoder) Feed(data []byte) []Frame {
 type HRBroadcast struct {
 	Channel      byte
 	BPM          uint8
+	HasBattery   bool
+	BatteryPct   int
 	HasExtID     bool
 	DeviceNumber uint16
 	DeviceType   byte
@@ -201,7 +203,7 @@ func ParseHRBroadcast(payload []byte) (HRBroadcast, error) {
 		return HRBroadcast{}, fmt.Errorf("ant: broadcast payload too short (%d bytes)", len(payload))
 	}
 	ext := parseExtendedMetadata(payload[9:])
-	return HRBroadcast{
+	res := HRBroadcast{
 		Channel:      payload[0],
 		BPM:          payload[8],
 		HasExtID:     ext.hasExtID,
@@ -210,7 +212,13 @@ func ParseHRBroadcast(payload []byte) (HRBroadcast, error) {
 		TransType:    ext.transType,
 		HasRSSI:      ext.hasRSSI,
 		RSSI:         ext.rssi,
-	}, nil
+	}
+	// ANT+ HRM Page 7: Battery Status (data page number in lower 7 bits of byte 1).
+	if payload[1]&0x7F == 7 && payload[3] <= 100 {
+		res.HasBattery = true
+		res.BatteryPct = int(payload[3])
+	}
+	return res, nil
 }
 
 // TrainerBroadcast holds a parsed ANT+ FE-C or Bike Power broadcast packet.

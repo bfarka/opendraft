@@ -15,8 +15,9 @@ type HRDevice struct {
 
 // HRReading represents a single heart rate measurement in beats per minute.
 type HRReading struct {
-	BPM       uint8
-	Timestamp time.Time
+	BPM        uint8
+	BatteryPct *int
+	Timestamp  time.Time
 }
 
 // EKGPacket represents a batch of raw EKG samples (in microvolts) from a sensor

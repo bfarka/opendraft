@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,10 +29,11 @@ type CurveConfig struct {
 
 // DeviceInfo describes a connected or selected HR monitor or fan dimmer.
 type DeviceInfo struct {
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
-	Host  string `json:"host,omitempty"`
-	Model string `json:"model,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Model      string `json:"model,omitempty"`
+	BatteryPct *int   `json:"battery_pct,omitempty"`
 }
 
 // DiscoveredHR describes a heart rate monitor found during scanning.
@@ -271,7 +273,7 @@ func (b *Bridge) workoutState() (control.Snapshot, workout.SessionMeta) {
 		}
 	}
 	if hrDev != nil {
-		meta.HRDevice = &workout.DeviceMeta{ID: hrDev.ID, Name: hrDev.Name}
+		meta.HRDevice = &workout.DeviceMeta{ID: hrDev.ID, Name: hrDev.Name, BatteryPct: cfg.HRBatteryPct}
 	}
 	if fanDev != nil {
 		host := fanDev.IP
@@ -429,8 +431,9 @@ func (b *Bridge) Snapshot() State {
 			name = hrDev.ID
 		}
 		s.HRDevice = &DeviceInfo{
-			ID:   hrDev.ID,
-			Name: name,
+			ID:         hrDev.ID,
+			Name:       name,
+			BatteryPct: cfg.HRBatteryPct,
 		}
 	}
 	if trainerDev != nil {
@@ -753,12 +756,25 @@ func (b *Bridge) CancelHRStream() {
 	}
 }
 
-// StartScan starts a 15-second HR, trainer, and Shelly mDNS discovery scan and streams results via SSE.
+// StartScan starts a 15-second HR, trainer, and Shelly mDNS discovery scan across all transports.
 func (b *Bridge) StartScan() (State, error) {
+	return b.StartScanWithTransport("all")
+}
+
+// StartScanWithTransport starts a 15-second discovery scan filtered by HR/trainer transport ("all", "ble", "ant").
+func (b *Bridge) StartScanWithTransport(transport string) (State, error) {
+	transport = strings.ToLower(strings.TrimSpace(transport))
+	if transport != "" && transport != "all" && transport != "ble" && transport != "ant" {
+		return State{}, fmt.Errorf("invalid transport %q: must be all, ble, or ant", transport)
+	}
+
 	b.mu.Lock()
 	hrSource := b.hrSource
 	fanDisc := b.fanDisc
 	trainerSource := b.trainerSource
+	if transport == "ble" {
+		trainerSource = nil
+	}
 	if hrSource == nil && fanDisc == nil && trainerSource == nil {
 		b.mu.Unlock()
 		return State{}, fmt.Errorf("device discovery is not configured")
@@ -787,7 +803,14 @@ func (b *Bridge) StartScan() (State, error) {
 	var bleCh <-chan domain.HRDevice
 	var bleErr error
 	if hrSource != nil {
-		bleCh, bleErr = hrSource.Scan(scanCtx)
+		type transportScanner interface {
+			ScanTransport(ctx context.Context, transport string) (<-chan domain.HRDevice, error)
+		}
+		if ts, ok := hrSource.(transportScanner); ok && transport != "" && transport != "all" {
+			bleCh, bleErr = ts.ScanTransport(scanCtx, transport)
+		} else {
+			bleCh, bleErr = hrSource.Scan(scanCtx)
+		}
 	}
 
 	var fanCh <-chan domain.FanDevice
@@ -1223,6 +1246,9 @@ func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRD
 				b.reconnectHRLoop(connCtx, gen, dev)
 				return
 			}
+			if r.BatteryPct != nil {
+				b.updateHRBattery(*r.BatteryPct)
+			}
 			b.mu.RLock()
 			loop := b.loop
 			ctx := b.ctx
@@ -1232,6 +1258,25 @@ func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRD
 			}
 			b.Notify()
 		}
+	}
+}
+
+func (b *Bridge) updateHRBattery(pct int) {
+	if pct < 0 || pct > 100 {
+		return
+	}
+	b.mu.Lock()
+	changed := b.cfg.HRBatteryPct == nil || *b.cfg.HRBatteryPct != pct
+	if changed {
+		v := pct
+		b.cfg.HRBatteryPct = &v
+	}
+	cfg := b.cfg
+	cfgPath := b.cfgPath
+	b.mu.Unlock()
+
+	if changed && cfgPath != "" {
+		_ = config.Save(cfgPath, cfg)
 	}
 }
 

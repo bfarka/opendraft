@@ -59,6 +59,9 @@
     closeDevicesBtn: $('close-devices-btn'),
     scanDevicesBtn: $('scan-devices-btn'),
     stopScanBtn: $('stop-scan-btn'),
+    scanTransportAll: $('scan-transport-all'),
+    scanTransportBle: $('scan-transport-ble'),
+    scanTransportAnt: $('scan-transport-ant'),
     scanStatusText: $('scan-status-text'),
     devicesError: $('devices-error'),
     discHrBadge: $('disc-hr-badge'),
@@ -91,6 +94,7 @@
   let latestState = null;
   let sliderDragging = false;
   let curveInitialized = false;
+  let selectedScanTransport = 'all';
   let selectedWorkoutId = null;
   const EKG_WINDOW_SAMPLES = 520; // ~4s at 130 Hz
   const ekgBuffer = [];
@@ -197,7 +201,8 @@
     els.effLabel.textContent = `P${pct} (${st.window_count || 0}/${winSec}s)`;
 
     if (st.hr_device) {
-      els.hrDeviceName.textContent = st.hr_device.name || st.hr_device.id;
+      const bat = st.hr_device.battery_pct != null ? ` (Battery ${st.hr_device.battery_pct}%)` : '';
+      els.hrDeviceName.textContent = `${st.hr_device.name || st.hr_device.id}${bat}`;
     } else {
       els.hrDeviceName.textContent = 'None selected';
     }
@@ -687,11 +692,24 @@
     }
   }
 
+  function setScanTransport(transport) {
+    selectedScanTransport = transport || 'all';
+    for (const btn of [els.scanTransportAll, els.scanTransportBle, els.scanTransportAnt]) {
+      if (!btn) continue;
+      btn.setAttribute('aria-pressed', String(btn.dataset.transport === selectedScanTransport));
+    }
+  }
+
+  for (const btn of [els.scanTransportAll, els.scanTransportBle, els.scanTransportAnt]) {
+    if (!btn) continue;
+    btn.addEventListener('click', () => setScanTransport(btn.dataset.transport));
+  }
+
   async function startDeviceScan() {
     els.devicesError.textContent = '';
     els.scanDevicesBtn.disabled = true;
     try {
-      const st = await postJSON('/api/scan');
+      const st = await postJSON('/api/scan', { transport: selectedScanTransport });
       render(st);
     } catch (err) {
       els.devicesError.textContent = err.message;

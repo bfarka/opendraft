@@ -151,6 +151,24 @@ func TestMatchDeviceID(t *testing.T) {
 	}
 }
 
+func TestMultiScanTransportFilter(t *testing.T) {
+	ble := &stubSource{devices: []domain.HRDevice{{ID: "AA:BB:CC", Name: "TICKR"}}}
+	ant := &stubSource{devices: []domain.HRDevice{{ID: "12345", Name: "ANT+ HR 12345", Transport: "ant"}}}
+	m := New(NamedSource{Name: "ble", Source: ble}, NamedSource{Name: "ant", Source: ant})
+
+	ch, err := m.ScanTransport(context.Background(), "ant")
+	if err != nil {
+		t.Fatalf("ScanTransport(ant) error: %v", err)
+	}
+	var got []string
+	for d := range ch {
+		got = append(got, d.ID)
+	}
+	if len(got) != 1 || got[0] != "ant:12345" {
+		t.Fatalf("expected only ant:12345, got %v", got)
+	}
+}
+
 type fakeEKGSource struct {
 	stubSource
 	ekgCh chan domain.EKGPacket

@@ -841,3 +841,31 @@ func TestBridgeEKGStreamAndRecordingState(t *testing.T) {
 		t.Fatalf("unexpected /api/ekg SSE payload: %q", body)
 	}
 }
+
+func TestHRBatteryPersistenceAndScanTransportAPI(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Default()
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(context.Background(), loop, cfgPath, cfg)
+
+	bridge.updateHRBattery(87)
+	bridge.SetDevices(&domain.HRDevice{ID: "ble:tickr", Name: "TICKR"}, nil)
+
+	snap := bridge.Snapshot()
+	if snap.HRDevice == nil || snap.HRDevice.BatteryPct == nil || *snap.HRDevice.BatteryPct != 87 {
+		t.Fatalf("expected HRDevice.BatteryPct=87, got %+v", snap.HRDevice)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil || loaded.HRBatteryPct == nil || *loaded.HRBatteryPct != 87 {
+		t.Fatalf("expected persisted HRBatteryPct=87, got %+v (err=%v)", loaded.HRBatteryPct, err)
+	}
+
+	h := NewHandler(bridge)
+	req := httptest.NewRequest(http.MethodPost, "/api/scan", strings.NewReader(`{"transport":"invalid"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/scan invalid transport = %d, want 400", rr.Code)
+	}
+}

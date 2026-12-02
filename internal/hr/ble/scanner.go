@@ -18,6 +18,8 @@ import (
 var (
 	heartRateServiceUUID         = bluetooth.New16BitUUID(0x180D)
 	heartRateMeasurementCharUUID = bluetooth.New16BitUUID(0x2A37)
+	batteryServiceUUID           = bluetooth.New16BitUUID(0x180F)
+	batteryLevelCharUUID         = bluetooth.New16BitUUID(0x2A19)
 )
 
 // Source implements domain.HeartRateSource using tinygo.org/x/bluetooth.
@@ -249,17 +251,31 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 	}
 	var hrSvc *bluetooth.DeviceService
 	var pmdSvc *bluetooth.DeviceService
+	var batSvc *bluetooth.DeviceService
 	for i := range svcs {
 		switch svcs[i].UUID() {
 		case heartRateServiceUUID:
 			hrSvc = &svcs[i]
 		case polarPMDServiceUUID:
 			pmdSvc = &svcs[i]
+		case batteryServiceUUID:
+			batSvc = &svcs[i]
 		}
 	}
 	if hrSvc == nil {
 		_ = dev.Disconnect()
 		return nil, fmt.Errorf("heart rate service 0x180D not found on %s", deviceID)
+	}
+
+	var initialBattery *int
+	if batSvc != nil {
+		if batChars, batErr := batSvc.DiscoverCharacteristics([]bluetooth.UUID{batteryLevelCharUUID}); batErr == nil && len(batChars) > 0 {
+			buf := make([]byte, 1)
+			if n, rErr := batChars[0].Read(buf); rErr == nil && n >= 1 && buf[0] <= 100 {
+				v := int(buf[0])
+				initialBattery = &v
+			}
+		}
 	}
 
 	chars, err := hrSvc.DiscoverCharacteristics(nil)
@@ -303,12 +319,18 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		_ = prevDev.Disconnect()
 	}
 
+	var sentBattery bool
 	if err := hrChar.EnableNotifications(func(buf []byte) {
 		bpm, parseErr := ParseHeartRateMeasurement(buf)
 		if parseErr != nil {
 			return
 		}
-		stream.send(domain.HRReading{BPM: bpm, Timestamp: time.Now()})
+		reading := domain.HRReading{BPM: bpm, Timestamp: time.Now()}
+		if !sentBattery && initialBattery != nil {
+			sentBattery = true
+			reading.BatteryPct = initialBattery
+		}
+		stream.send(reading)
 	}); err != nil {
 		s.mu.Lock()
 		if s.activeStream == stream {

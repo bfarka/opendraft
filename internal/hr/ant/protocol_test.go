@@ -112,6 +112,18 @@ func TestParseHRBroadcast(t *testing.T) {
 	}
 }
 
+func TestParseHRBroadcastBatteryPage7(t *testing.T) {
+	// Page 7 (with toggle bit 0x80 set -> 0x87), battery level 84% at data byte 2 (payload[3]), BPM 141 at payload[8].
+	payload := []byte{0x00, 0x87, 0x00, 84, 0x20, 0x00, 0x00, 0x01, 141}
+	got, err := ParseHRBroadcast(payload)
+	if err != nil {
+		t.Fatalf("ParseHRBroadcast() error: %v", err)
+	}
+	if !got.HasBattery || got.BatteryPct != 84 || got.BPM != 141 {
+		t.Fatalf("unexpected battery parse: %+v", got)
+	}
+}
+
 func TestParseTrainerBroadcast(t *testing.T) {
 	tests := []struct {
 		name       string
