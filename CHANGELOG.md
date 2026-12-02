@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.7.1](https://github.com/bfarka/opendraft/compare/v1.7.0...v1.7.1) (2026-12-01)
+
+
+### Documentation
+
+* add TUI screenshots ([d00bfcc](https://github.com/bfarka/opendraft/commit/d00bfcc92367480977331c3e6f82380d9599d581))
+* add WebUI and TUI screenshots ([721a9db](https://github.com/bfarka/opendraft/commit/721a9db4fbc48c3579e77a4ac64ebd26803b2f69))
+* add WebUI screenshots ([1866eaa](https://github.com/bfarka/opendraft/commit/1866eaaa5b740ccf459fd69a5a4eee3a807d0fc1))
+
+## [1.7.0](https://github.com/bfarka/opendraft/compare/v1.6.0...v1.7.0) (2026-12-01)
+
+
+### Features
+
+* **ci:** publish linux amd64/arm64 release binaries ([94a28ab](https://github.com/bfarka/opendraft/commit/94a28ab1467d288319e5d695346073f20e692e11))
+* **ci:** publish linux amd64/arm64 release binaries ([0b6c17c](https://github.com/bfarka/opendraft/commit/0b6c17cfccbdfeeee1c59dddd24f11d1bd979177))
+
+## [1.6.0](https://github.com/bfarka/opendraft/compare/v1.5.0...v1.6.0) (2026-11-26)
+
+
+### Features
+
+* add ANT+ heart rate monitor support alongside BLE ([7115220](https://github.com/bfarka/opendraft/commit/7115220cf3e0e4735ad4415f12b789bb0148867f))
+* add ANT+ heart rate monitor support alongside BLE ([7e308b0](https://github.com/bfarka/opendraft/commit/7e308b039702a9a093b8c75f4c001d25cba0a922))
+
+
+### Documentation
+
+* document ANT+ USB stick support and Raspberry Pi udev rule ([66a7a5a](https://github.com/bfarka/opendraft/commit/66a7a5a65c7a8efa3e10f908cd1ba3753eb24eb5))
+
 ## [1.5.0](https://github.com/bfarka/opendraft/compare/v1.4.1...v1.5.0) (2026-11-21)
 
 

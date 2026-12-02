@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="520" viewBox="0 0 1180 520">
+  <rect width="1180" height="520" fill="#0d1117"/>
+  <rect x="24" y="24" width="1132" height="472" rx="14" fill="#161b22" stroke="#30363d" stroke-width="2"/>
+  <text x="48" y="78" fill="#d2a8ff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="24" font-weight="700">opendraft (v1.0.0) — Device Discovery</text>
+  <rect x="48" y="112" width="520" height="250" rx="10" fill="#161b22" stroke="#58a6ff" stroke-width="3"/>
+  <rect x="612" y="112" width="520" height="250" rx="10" fill="#161b22" stroke="#30363d" stroke-width="2"/>
+  <text x="72" y="152" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="21" font-weight="700">Heart Rate Monitors (BLE / ANT+)</text>
+  <text x="636" y="152" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="21" font-weight="700">Shelly Dimmers (mDNS)</text>
+  <text x="72" y="224" fill="#7ee787" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">&gt; [BLE] TICKR FIT 4C31 (-58 dBm)</text>
+  <text x="636" y="224" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">  Shelly Dimmer @ local device:80</text>
+  <text x="48" y="410" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19">Scanning for HR monitors (BLE / ANT+) and Shelly Dimmers...</text>
+  <text x="48" y="446" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">WebUI: http://localhost:8081</text>
+  <text x="48" y="476" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17">tab: switch pane • ↑/↓: select • enter: connect • r: rescan • d: dashboard • q: quit</text>
+</svg>
