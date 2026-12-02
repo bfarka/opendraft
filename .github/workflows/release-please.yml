@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  release:
+    types:
+      - published
 
 permissions:
   contents: write
@@ -11,9 +14,84 @@ permissions:
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: googleapis/release-please-action@v5
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  release-binaries:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - amd64
+          - arm64
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build Linux binary (${{ matrix.arch }})
+        env:
+          CGO_ENABLED: "0"
+          GOARCH: ${{ matrix.arch }}
+          GOOS: linux
+          VERSION: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir -p dist
+          go build \
+            -trimpath \
+            -ldflags "-s -w -X github.com/bfarka/opendraft/internal/version.Version=${VERSION}" \
+            -o "dist/opendraft-linux-${GOARCH}" \
+            ./cmd/opendraft
+
+      - name: Upload binary to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "dist/opendraft-linux-${{ matrix.arch }}" --clobber
+
+  cleanup-release-assets:
+    if: github.event_name == 'release'
+    needs: release-binaries
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep binaries only on latest 10 releases
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const keep = 10;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const target = /^opendraft-linux-(amd64|arm64)$/;
+
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              owner,
+              repo,
+              per_page: 100,
+            });
+
+            const published = releases.filter((r) => !r.draft).sort((a, b) => {
+              return new Date(b.published_at || b.created_at) - new Date(a.published_at || a.created_at);
+            });
+
+            const stale = published.slice(keep);
+            for (const release of stale) {
+              for (const asset of release.assets || []) {
+                if (!target.test(asset.name)) {
+                  continue;
+                }
+                core.info(`Deleting ${asset.name} from ${release.tag_name}`);
+                await github.rest.repos.deleteReleaseAsset({
+                  owner,
+                  repo,
+                  asset_id: asset.id,
+                });
+              }
+            }

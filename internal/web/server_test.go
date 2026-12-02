@@ -17,6 +17,7 @@ import (
 	"github.com/bfarka/opendraft/internal/config"
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
 )
 
@@ -396,7 +397,7 @@ func TestWebUIDiscoveryAndSelection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load saved config: %v", err)
 	}
-	if saved.BLEDeviceID != "hr-tickr-1" || saved.FanDeviceID != "shelly-dimmer-1" || saved.FanHost != "192.168.1.88:80" {
+	if saved.SavedHRDeviceID() != "hr-tickr-1" || saved.FanDeviceID != "shelly-dimmer-1" || saved.FanHost != "192.168.1.88:80" {
 		t.Fatalf("unexpected saved config: %+v", saved)
 	}
 	if syncCalls != 2 {
@@ -409,5 +410,184 @@ func TestWebUIDiscoveryAndSelection(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/scan/stop status = %d, want 200", rec.Code)
+	}
+}
+
+func TestTelemetryToggleAPI(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	otlpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer otlpSrv.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Default()
+	cfg.OTELEndpoint = otlpSrv.URL
+	cfg.OTELToken = "dt0c01.test"
+
+	bridge := NewBridge(ctx, nil, cfgPath, cfg)
+	telMgr := telemetry.NewManager(telemetry.Config{
+		Endpoint:        cfg.OTELEndpoint,
+		Token:           cfg.OTELToken,
+		IntervalSeconds: 1,
+	}, nil)
+	bridge.SetTelemetry(telMgr)
+	h := NewHandler(bridge)
+
+	// Enable on demand
+	req := httptest.NewRequest(http.MethodPost, "/api/telemetry", strings.NewReader(`{"enabled":true}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/telemetry enable status = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	var st State
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if !st.Telemetry.Enabled {
+		t.Fatalf("expected telemetry enabled=true")
+	}
+
+	// Disable on demand
+	req = httptest.NewRequest(http.MethodPost, "/api/telemetry", strings.NewReader(`{"enabled":false}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/telemetry disable status = %d, want 200", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if st.Telemetry.Enabled {
+		t.Fatalf("expected telemetry enabled=false")
+	}
+}
+
+type reconnectStubHRSource struct {
+	mu       sync.Mutex
+	connects int
+	firstCh  chan domain.HRReading
+}
+
+func (s *reconnectStubHRSource) Scan(_ context.Context) (<-chan domain.HRDevice, error) {
+	ch := make(chan domain.HRDevice)
+	close(ch)
+	return ch, nil
+}
+
+func (s *reconnectStubHRSource) Connect(ctx context.Context, _ string) (<-chan domain.HRReading, error) {
+	s.mu.Lock()
+	s.connects++
+	attempt := s.connects
+	s.mu.Unlock()
+
+	ch := make(chan domain.HRReading, 2)
+	if attempt == 1 {
+		s.mu.Lock()
+		s.firstCh = ch
+		s.mu.Unlock()
+		ch <- domain.HRReading{BPM: 120, Timestamp: time.Now()}
+		return ch, nil
+	}
+	ch <- domain.HRReading{BPM: 155, Timestamp: time.Now()}
+	go func() {
+		<-ctx.Done()
+		close(ch)
+	}()
+	return ch, nil
+}
+
+func (s *reconnectStubHRSource) Close() error { return nil }
+
+func TestHRAutoReconnectOnStreamDrop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Default()
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(ctx, loop, cfgPath, cfg)
+	hrSrc := &reconnectStubHRSource{}
+	bridge.SetHardware(hrSrc, nil, nil)
+
+	if _, err := bridge.ConnectHR("hr-1"); err != nil {
+		t.Fatalf("initial ConnectHR failed: %v", err)
+	}
+
+	// Simulate BLE drop by closing the first stream channel.
+	hrSrc.mu.Lock()
+	first := hrSrc.firstCh
+	hrSrc.mu.Unlock()
+	close(first)
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if bridge.Snapshot().BPM == 155 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := bridge.Snapshot().BPM; got != 155 {
+		t.Fatalf("expected BPM=155 after auto-reconnect, got %d", got)
+	}
+
+	// Manual reconnect endpoint should also succeed.
+	h := NewHandler(bridge)
+	req := httptest.NewRequest(http.MethodPost, "/api/hr/reconnect", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/hr/reconnect status = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+}
+
+type leadingEdgeStubFan struct {
+	stubFan
+	calls int
+	err   error
+}
+
+func (l *leadingEdgeStubFan) ConfigureLeadingEdge(_ context.Context) error {
+	l.calls++
+	return l.err
+}
+
+func TestSelectFanConfiguresLeadingEdge(t *testing.T) {
+	bridge, _, _, _ := newTestBridge(t)
+	fan := &leadingEdgeStubFan{}
+	bridge.SetHardware(nil, nil, func(dev domain.FanDevice) domain.FanController {
+		fan.dev = dev
+		return fan
+	})
+
+	bridge.mu.Lock()
+	bridge.discoveredFan = []domain.FanDevice{
+		{ID: "shellydimmer2-1", Name: "shellydimmer2-1 (Shelly)", IP: "192.168.1.90", Port: 80, Model: "shelly"},
+	}
+	bridge.mu.Unlock()
+
+	st, err := bridge.SelectFan("shellydimmer2-1")
+	if err != nil {
+		t.Fatalf("SelectFan failed: %v", err)
+	}
+	if fan.calls != 1 {
+		t.Fatalf("expected ConfigureLeadingEdge called once, got %d", fan.calls)
+	}
+	if st.ErrMsg != "" {
+		t.Fatalf("expected no error, got %q", st.ErrMsg)
+	}
+
+	// Non-fatal warning when ConfigureLeadingEdge returns an error.
+	fan.err = context.DeadlineExceeded
+	st, err = bridge.SelectFan("shellydimmer2-1")
+	if err != nil {
+		t.Fatalf("SelectFan should not fail on leading-edge warning: %v", err)
+	}
+	if !strings.Contains(st.ErrMsg, "Leading-edge mode warning") {
+		t.Fatalf("expected leading-edge warning in state error, got %q", st.ErrMsg)
 	}
 }

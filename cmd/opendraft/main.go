@@ -18,8 +18,12 @@ import (
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
 	"github.com/bfarka/opendraft/internal/fan/shelly"
+	"github.com/bfarka/opendraft/internal/hr/ant"
 	"github.com/bfarka/opendraft/internal/hr/ble"
+	"github.com/bfarka/opendraft/internal/hr/multi"
+	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/tui"
+	"github.com/bfarka/opendraft/internal/version"
 	"github.com/bfarka/opendraft/internal/web"
 )
 
@@ -39,17 +43,26 @@ func run(args []string) error {
 	headlessFlag := fs.Bool("headless", false, "run without TUI (serves WebUI and auto-connects saved/mock devices)")
 	debugScanFlag := fs.Bool("debug-scan", false, "run a 5s diagnostic BLE + mDNS scan and print raw results")
 	debugHRFlag := fs.Bool("debug-hr", false, "scan for first BLE HR monitor, connect, and print BPM for 10s")
+	otelEnabledFlag := fs.Bool("otel-enabled", false, "enable OpenTelemetry ingestion on startup")
+	otelEndpointFlag := fs.String("otel-endpoint", "", "OTLP/HTTP base endpoint URL (e.g. https://<env>.live.dynatrace.com/api/v2/otlp)")
+	otelIntervalFlag := fs.Int("otel-interval", 0, "OTLP metric export interval in seconds (default 2)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	var webAddrSet, webPortSet bool
+	var webAddrSet, webPortSet, otelEnabledSet, otelEndpointSet, otelIntervalSet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "web-addr":
 			webAddrSet = true
 		case "web-port":
 			webPortSet = true
+		case "otel-enabled":
+			otelEnabledSet = true
+		case "otel-endpoint":
+			otelEndpointSet = true
+		case "otel-interval":
+			otelIntervalSet = true
 		}
 	})
 
@@ -73,6 +86,15 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if otelEnabledSet {
+		cfg.OTELEnabled = *otelEnabledFlag
+	}
+	if otelEndpointSet {
+		cfg.OTELEndpoint = *otelEndpointFlag
+	}
+	if otelIntervalSet && *otelIntervalFlag > 0 {
+		cfg.OTELIntervalSeconds = *otelIntervalFlag
+	}
 
 	webAddr, err := resolveWebAddr(cfg.WebPort, *webAddrFlag, webAddrSet, *webPortFlag, webPortSet)
 	if err != nil {
@@ -81,6 +103,39 @@ func run(args []string) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	var bridge *web.Bridge
+	telMgr := telemetry.NewManager(telemetry.Config{
+		Endpoint:        cfg.OTELEndpoint,
+		Token:           cfg.OTELToken,
+		IntervalSeconds: cfg.OTELIntervalSeconds,
+		ServiceVersion:  version.String(),
+	}, func() telemetry.LoopState {
+		if bridge == nil {
+			return telemetry.LoopState{}
+		}
+		st := bridge.Snapshot()
+		return telemetry.LoopState{
+			Running:      st.Running,
+			Mode:         st.Mode,
+			BPM:          st.BPM,
+			EffectiveBPM: st.EffectiveBPM,
+			WindowCount:  st.WindowCount,
+			HRConnected:  st.HRConnected,
+			TargetSpeed:  st.TargetSpeed,
+			AppliedSpeed: st.AppliedSpeed,
+		}
+	})
+	defer func() {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer shutCancel()
+		_ = telMgr.Shutdown(shutCtx)
+	}()
+	if cfg.OTELEnabled {
+		if err := telMgr.Enable(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "opendraft: otel enable failed: %v\n", err)
+		}
+	}
 
 	var hrSource domain.HeartRateSource
 	var fanDisc domain.FanDiscoverer
@@ -93,19 +148,23 @@ func run(args []string) error {
 			return &mockFanController{dev: dev}
 		}
 	} else {
-		bleSrc := ble.NewSource()
-		defer func() { _ = bleSrc.Close() }()
-		hrSource = bleSrc
+		bleSrc := ble.NewSource().WithTelemetry(telMgr)
+		antSrc := ant.NewSource()
+		hrSource = multi.New(
+			multi.NamedSource{Name: "ble", Source: bleSrc},
+			multi.NamedSource{Name: "ant", Source: antSrc},
+		)
+		defer func() { _ = hrSource.Close() }()
 		fanDisc = shelly.NewDiscoverer()
 		fanFactory = func(dev domain.FanDevice) domain.FanController {
-			return shelly.NewClient(dev)
+			return shelly.NewClient(dev).WithTelemetry(telMgr)
 		}
 	}
 
-	var bridge *web.Bridge
 	var webURL string
 	if webAddr != "" || *headlessFlag {
 		bridge = web.NewBridge(ctx, nil, cfgPath, cfg)
+		bridge.SetTelemetry(telMgr)
 		bridge.SetHardware(hrSource, fanDisc, func(dev domain.FanDevice) domain.FanController {
 			return fanFactory(dev)
 		})
@@ -125,12 +184,13 @@ func run(args []string) error {
 	}
 
 	if *headlessFlag {
-		return runHeadless(ctx, hrSource, fanDisc, fanFactory, cfg, *mockFlag, bridge)
+		return runHeadless(ctx, hrSource, fanDisc, fanFactory, cfg, *mockFlag, bridge, telMgr)
 	}
 
 	m := tui.NewModel(ctx, hrSource, fanDisc, fanFactory, cfgPath, cfg).
 		WithWebBridge(bridge).
-		WithWebURL(webURL)
+		WithWebURL(webURL).
+		WithTelemetry(telMgr)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx))
 	if bridge != nil {
 		bridge.SetOnDeviceSync(func(hr *domain.HRDevice, fan *domain.FanDevice, c config.Config, fanCtrl domain.FanController) {
@@ -241,6 +301,7 @@ func runHeadless(
 	cfg config.Config,
 	useMock bool,
 	bridge *web.Bridge,
+	telMgr *telemetry.Manager,
 ) error {
 	mapper := control.LinearMapper{
 		MinHR:    cfg.MinHR,
@@ -268,29 +329,23 @@ func runHeadless(
 	}
 
 	loop := control.NewLoop(mapper, fanCtrl)
+	loop.SetTelemetry(telMgr)
 	loop.SetWindowConfig(ctx, cfg.WindowSeconds, cfg.Percentile)
 	bridge.SetLoop(loop)
 	bridge.SetDevices(nil, fanDev)
 	loop.Start(ctx)
 	bridge.Notify()
 
-	var hrCh <-chan domain.HRReading
-	targetHRID := cfg.BLEDeviceID
+	targetHRID := cfg.SavedHRDeviceID()
 	if useMock && targetHRID == "" {
 		targetHRID = "mock-tickr"
 	}
 	if targetHRID != "" && hrSource != nil {
-		hrDev := &domain.HRDevice{ID: targetHRID, Name: cfg.BLEDeviceName}
+		hrDev := domain.HRDevice{ID: targetHRID, Name: cfg.SavedHRDeviceName()}
 		if hrDev.Name == "" {
 			hrDev.Name = targetHRID
 		}
-		ch, err := hrSource.Connect(ctx, targetHRID)
-		if err != nil {
-			bridge.SetStatus("", fmt.Sprintf("HR connect: %v", err))
-		} else {
-			hrCh = ch
-			bridge.SetDevices(hrDev, fanDev)
-		}
+		bridge.StartHRAutoConnect(hrDev)
 	}
 
 	ticker := time.NewTicker(1 * time.Second)
@@ -299,19 +354,12 @@ func runHeadless(
 	for {
 		select {
 		case <-ctx.Done():
+			bridge.CancelHRStream()
 			loop.Stop(context.Background())
 			if fanCtrl != nil {
 				_ = fanCtrl.Off(context.Background())
 			}
 			return nil
-		case r, ok := <-hrCh:
-			if !ok {
-				hrCh = nil
-				bridge.SetStatus("HR stream closed", "")
-				continue
-			}
-			loop.HandleHR(ctx, r)
-			bridge.Notify()
 		case <-ticker.C:
 			loop.CheckTimeout(ctx)
 			bridge.Notify()

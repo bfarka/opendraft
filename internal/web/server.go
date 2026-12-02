@@ -74,6 +74,22 @@ func NewHandler(bridge *Bridge) http.Handler {
 		writeJSON(w, http.StatusOK, bridge.Stop())
 	})
 
+	mux.HandleFunc("POST /api/telemetry", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := decodeJSON(r, &body); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		st, err := bridge.SetTelemetryEnabled(body.Enabled)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+
 	mux.HandleFunc("POST /api/mode", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Mode string `json:"mode"`
@@ -159,6 +175,15 @@ func NewHandler(bridge *Bridge) http.Handler {
 			return
 		}
 		st, err := bridge.SelectFan(strings.TrimSpace(body.ID))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	mux.HandleFunc("POST /api/hr/reconnect", func(w http.ResponseWriter, r *http.Request) {
+		st, err := bridge.ReconnectHR()
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return

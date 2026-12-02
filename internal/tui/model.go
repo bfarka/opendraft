@@ -10,6 +10,8 @@ import (
 	"github.com/bfarka/opendraft/internal/config"
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/hr/multi"
+	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
 	"github.com/bfarka/opendraft/internal/web"
 )
@@ -39,6 +41,7 @@ type bleScanErrMsg struct{ err error }
 type fanDeviceMsg domain.FanDevice
 type fanScanDoneMsg struct{}
 type fanScanErrMsg struct{ err error }
+type fanLeadingEdgeMsg struct{ err error }
 
 type hrConnectedMsg struct {
 	dev    domain.HRDevice
@@ -48,6 +51,7 @@ type hrConnectedMsg struct {
 type hrConnectErrMsg struct{ err error }
 type hrReadingMsg domain.HRReading
 type hrClosedMsg struct{}
+type hrReconnectMsg struct{}
 
 type tickMsg time.Time
 
@@ -108,6 +112,7 @@ type Model struct {
 	errMsg       string
 	webBridge    *web.Bridge
 	webURL       string
+	telemetry    *telemetry.Manager
 }
 
 // NewModel initializes the TUI model.
@@ -136,7 +141,7 @@ func NewModel(
 		view:       viewDiscovery,
 		activePane: paneBLE,
 		loop:       control.NewLoop(mapper, nil),
-		statusMsg:  "Scanning for BLE HR monitors and Shelly Dimmers...",
+		statusMsg:  "Scanning for HR monitors (BLE / ANT+) and Shelly Dimmers...",
 	}
 	if cfg.HasSavedDevices() {
 		fanDev := cfg.SavedFanDevice()
@@ -146,9 +151,9 @@ func NewModel(
 			m.fanCtrl = fanFactory(fanDev)
 		}
 		m.loop = control.NewLoop(mapper, m.fanCtrl)
-		hrLabel := cfg.BLEDeviceName
+		hrLabel := cfg.SavedHRDeviceName()
 		if hrLabel == "" {
-			hrLabel = cfg.BLEDeviceID
+			hrLabel = cfg.SavedHRDeviceID()
 		}
 		m.statusMsg = fmt.Sprintf("Loaded saved devices; reconnecting to %s...", hrLabel)
 	}
@@ -171,6 +176,15 @@ func (m Model) WithWebBridge(b *web.Bridge) Model {
 // WithWebURL sets the local WebUI URL displayed in the TUI.
 func (m Model) WithWebURL(url string) Model {
 	m.webURL = url
+	return m
+}
+
+// WithTelemetry attaches an optional telemetry.Manager for on-demand toggling in the TUI.
+func (m Model) WithTelemetry(t *telemetry.Manager) Model {
+	m.telemetry = t
+	if m.loop != nil {
+		m.loop.SetTelemetry(t)
+	}
 	return m
 }
 
@@ -325,7 +339,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case bleDeviceMsg:
 		dev := domain.HRDevice(msg)
 		m.bleDevices = append(m.bleDevices, dev)
-		if m.view == viewDashboard && m.selectedHR == nil && m.cfg.BLEDeviceID != "" && dev.ID == m.cfg.BLEDeviceID && m.hrSource != nil {
+		if m.view == viewDashboard && m.selectedHR == nil && multi.MatchDeviceID(m.cfg.SavedHRDeviceID(), dev.ID) && m.hrSource != nil {
 			m.statusMsg = fmt.Sprintf("Reconnecting to %s...", dev.Name)
 			return m, m.connectHR(dev)
 		}
@@ -363,8 +377,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.selectedHR = &msg.dev
 		m.hrCh = msg.ch
 		m.hrCancel = msg.cancel
-		m.cfg.BLEDeviceID = msg.dev.ID
-		m.cfg.BLEDeviceName = msg.dev.Name
+		m.cfg.HRDeviceID = msg.dev.ID
+		m.cfg.HRDeviceName = msg.dev.Name
 		m.saveConfig()
 		m.errMsg = ""
 		m.statusMsg = fmt.Sprintf("Connected HR: %s", msg.dev.Name)
@@ -380,6 +394,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case hrConnectErrMsg:
 		m.errMsg = fmt.Sprintf("BLE connect: %v", msg.err)
+		if m.selectedHR != nil {
+			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg {
+				return hrReconnectMsg{}
+			})
+		}
+		return m, nil
+
+	case fanLeadingEdgeMsg:
+		if msg.err != nil {
+			m.errMsg = fmt.Sprintf("Leading-edge mode warning: %v", msg.err)
+			m.notifyWeb()
+		}
 		return m, nil
 
 	case hrReadingMsg:
@@ -391,8 +417,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case hrClosedMsg:
-		m.statusMsg = "HR stream closed"
+		m.hrCh = nil
+		m.statusMsg = "HR stream closed; reconnecting..."
 		m.notifyWeb()
+		if m.selectedHR != nil {
+			return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg {
+				return hrReconnectMsg{}
+			})
+		}
+		return m, nil
+
+	case hrReconnectMsg:
+		if m.selectedHR != nil && m.hrCh == nil && m.hrSource != nil {
+			m.statusMsg = fmt.Sprintf("Reconnecting to %s...", m.selectedHR.Name)
+			return m, m.connectHR(*m.selectedHR)
+		}
 		return m, nil
 
 	case tickMsg:

@@ -8,13 +8,21 @@ import (
 	"time"
 
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/telemetry"
 )
 
 // Client controls a Shelly Dimmer 2 (Gen1 /light/0, with Gen2 /rpc/Light.Set fallback) over local HTTP.
 type Client struct {
-	device  domain.FanDevice
-	http    *http.Client
-	baseURL string
+	device    domain.FanDevice
+	http      *http.Client
+	baseURL   string
+	telemetry *telemetry.Manager
+}
+
+// WithTelemetry attaches an optional telemetry Manager for recording Shelly HTTP metrics.
+func (c *Client) WithTelemetry(t *telemetry.Manager) *Client {
+	c.telemetry = t
+	return c
 }
 
 // NewClient creates a Shelly HTTP Client for dev.
@@ -46,6 +54,15 @@ func (c *Client) Off(ctx context.Context) error {
 
 // SetSpeed sets the Shelly dimmer brightness between 0 (off) and 100 (max).
 func (c *Client) SetSpeed(ctx context.Context, percent int) error {
+	start := time.Now()
+	err := c.setSpeed(ctx, percent)
+	if c.telemetry != nil {
+		c.telemetry.RecordFanHTTP(ctx, time.Since(start), err)
+	}
+	return err
+}
+
+func (c *Client) setSpeed(ctx context.Context, percent int) error {
 	if percent < 0 {
 		percent = 0
 	}
