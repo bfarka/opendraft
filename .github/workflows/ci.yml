@@ -6,8 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  checks: write
+  pull-requests: write
+
 jobs:
-  test:
+  lint:
+    name: Lint & Format
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -16,11 +22,174 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Check formatting (gofmt)
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
       - name: Vet
         run: go vet ./...
 
-      - name: Test
-        run: go test -race ./...
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+
+  test:
+    name: Test, Coverage & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests with coverage and JUnit report
+        run: |
+          go run gotest.tools/gotestsum@latest \
+            --junitfile junit.xml \
+            --format testname \
+            -- -race -coverprofile=coverage.out -covermode=atomic ./...
+
+      - name: Publish test results
+        uses: dorny/test-reporter@v1
+        if: always()
+        with:
+          name: Go Test Results
+          path: junit.xml
+          reporter: java-junit
+
+      - name: Generate HTML coverage report
+        if: always()
+        run: |
+          if [ -f coverage.out ]; then
+            go tool cover -html=coverage.out -o coverage.html
+          fi
+
+      - name: Upload test and coverage artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-and-coverage-reports
+          path: |
+            junit.xml
+            coverage.out
+            coverage.html
+          if-no-files-found: ignore
+
+      - name: Restore main baseline coverage
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: coverage-baseline.txt
+          key: coverage-baseline-main-
+          restore-keys: |
+            coverage-baseline-main-
+
+      - name: Compute coverage summary and delta
+        id: coverage
+        run: |
+          total_cov=$(go tool cover -func=coverage.out | awk '/^total:/ { gsub(/%/, "", $3); print $3 }')
+          echo "total=${total_cov}" >> "$GITHUB_OUTPUT"
+
+          pkg_rows=$(go test -cover ./... | awk '
+            /^ok/ {
+              pkg = $2;
+              cov = "0.0%";
+              for (i = 1; i <= NF; i++) {
+                if ($i == "coverage:") cov = $(i+1);
+              }
+              printf "| `%s` | %s |\n", pkg, cov;
+            }
+            /^\?/ {
+              printf "| `%s` | 0.0%% (no tests) |\n", $2;
+            }
+          ')
+
+          delta_line="Baseline: not yet available on \`main\`"
+          delta_failed="false"
+
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -f coverage-baseline.txt ]; then
+            base_cov=$(cat coverage-baseline.txt | tr -d '[:space:]')
+            if [ -n "$base_cov" ]; then
+              diff=$(awk -v pr="$total_cov" -v base="$base_cov" 'BEGIN { printf "%.1f", pr - base }')
+              is_lower=$(awk -v pr="$total_cov" -v base="$base_cov" 'BEGIN { print (pr < base) ? 1 : 0 }')
+              if [ "$is_lower" = "1" ]; then
+                delta_line="Baseline (\`main\`): **${base_cov}%** | Delta: **${diff}%** :x: (regression)"
+                delta_failed="true"
+              else
+                delta_line="Baseline (\`main\`): **${base_cov}%** | Delta: **+${diff}%** :white_check_mark:"
+              fi
+            fi
+          fi
+
+          echo "delta_failed=${delta_failed}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "<!-- opendraft-coverage-report -->"
+            echo "### Go Test Coverage Report"
+            echo ""
+            echo "**Total Statement Coverage:** **${total_cov}%**"
+            echo "${delta_line}"
+            echo ""
+            echo "| Package | Coverage |"
+            echo "| --- | --- |"
+            echo "$pkg_rows"
+          } > coverage-summary.md
+
+          cat coverage-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save main baseline coverage
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: echo "${{ steps.coverage.outputs.total }}" > coverage-baseline.txt
+
+      - name: Cache main baseline coverage
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: coverage-baseline.txt
+          key: coverage-baseline-main-${{ github.sha }}
+
+      - name: Comment PR with coverage report
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('coverage-summary.md', 'utf8');
+            const marker = '<!-- opendraft-coverage-report -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Enforce no coverage regression
+        if: steps.coverage.outputs.delta_failed == 'true'
+        run: |
+          echo "::error::Test coverage decreased compared to main baseline."
+          exit 1
 
       - name: Build
         run: go build ./cmd/opendraft

@@ -1,7 +1,16 @@
 #!/bin/sh
 set -eu
 
-# Run go vet before pushing if Go is installed.
+# Run gofmt check and go vet before pushing if Go is installed.
+if command -v gofmt >/dev/null 2>&1; then
+  unformatted=$(gofmt -l .)
+  if [ -n "$unformatted" ]; then
+    echo "Unformatted Go files detected. Run 'make fmt':"
+    echo "$unformatted"
+    exit 1
+  fi
+fi
+
 if command -v go >/dev/null 2>&1; then
   go vet ./...
 fi

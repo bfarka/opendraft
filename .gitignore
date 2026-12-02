@@ -12,6 +12,9 @@
 *.test
 *.out
 coverage.txt
+coverage.html
+coverage-baseline.txt
+junit.xml
 
 # Environment & local config
 .env

@@ -86,7 +86,7 @@ func runDebugScan() error {
 
 func runDebugHR() error {
 	src := ble.NewSource()
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 
 	scanCtx, scanCancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer scanCancel()

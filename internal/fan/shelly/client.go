@@ -88,7 +88,7 @@ func (c *Client) doGet(ctx context.Context, path string) (int, string, error) {
 	if err != nil {
 		return 0, "", fmt.Errorf("send shelly command: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	return resp.StatusCode, string(b), nil
 }

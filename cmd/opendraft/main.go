@@ -94,7 +94,7 @@ func run(args []string) error {
 		}
 	} else {
 		bleSrc := ble.NewSource()
-		defer bleSrc.Close()
+		defer func() { _ = bleSrc.Close() }()
 		hrSource = bleSrc
 		fanDisc = shelly.NewDiscoverer()
 		fanFactory = func(dev domain.FanDevice) domain.FanController {
