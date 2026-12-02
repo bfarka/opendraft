@@ -3,8 +3,11 @@ package ble
 import (
 	"encoding/binary"
 	"errors"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/bfarka/opendraft/internal/domain"
 )
 
 func TestParsePMDECGPacket(t *testing.T) {
@@ -100,5 +103,47 @@ func TestParsePMDECGPacket(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEKGStreamAndSourceEKG(t *testing.T) {
+	s := &Source{}
+	if _, ok := <-s.EKG(); ok {
+		t.Fatalf("expected closed EKG channel when no stream is active")
+	}
+
+	st := newEKGStream(2)
+	s.mu.Lock()
+	s.ekgStream = st
+	s.mu.Unlock()
+
+	if got := s.EKG(); got != st.ch {
+		t.Fatalf("expected Source.EKG() to return active stream channel")
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			st.send(domain.EKGPacket{SampleRate: 130, SamplesUV: []int32{int32(i)}})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		st.close()
+		st.close()
+	}()
+	wg.Wait()
+}
+
+func TestLooksLikeHRMonitor(t *testing.T) {
+	for _, name := range []string{"Polar H10 12345", "Wahoo TICKR", "HRM-Pro", "Heart Rate"} {
+		if !looksLikeHRMonitor(name) {
+			t.Errorf("looksLikeHRMonitor(%q) = false, want true", name)
+		}
+	}
+	if looksLikeHRMonitor("Shelly Dimmer 2") {
+		t.Errorf("looksLikeHRMonitor(Shelly Dimmer 2) = true, want false")
 	}
 }
