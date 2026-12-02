@@ -1,7 +1,7 @@
 BINARY := opendraft
 CMD := ./cmd/opendraft
 
-.PHONY: build run test coverage vet fmt fmt-check lint check hooks clean
+.PHONY: build run test coverage vet fmt fmt-check lint check ui-install test-ui test-ui-headed test-ui-ui hooks clean
 
 build:
 	go build -o bin/$(BINARY) $(CMD)
@@ -40,8 +40,20 @@ lint:
 
 check: fmt-check vet lint test
 
+ui-install:
+	cd tests/ui && npm ci && npx playwright install chromium
+
+test-ui: build
+	cd tests/ui && OPENDRAFT_BIN=bin/$(BINARY) npx playwright test
+
+test-ui-headed: build
+	cd tests/ui && OPENDRAFT_BIN=bin/$(BINARY) npx playwright test --headed
+
+test-ui-ui: build
+	cd tests/ui && OPENDRAFT_BIN=bin/$(BINARY) npx playwright test --ui
+
 hooks:
 	git config core.hooksPath .githooks
 
 clean:
-	rm -rf bin/ coverage.txt coverage.out coverage.html coverage-baseline.txt junit.xml
+	rm -rf bin/ coverage.txt coverage.out coverage.html coverage-baseline.txt junit.xml tests/ui/playwright-report tests/ui/test-results
