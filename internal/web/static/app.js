@@ -30,6 +30,10 @@
     lastHrAge: $('last-hr-age'),
     historyMeta: $('history-meta'),
     historySvg: $('history-svg'),
+    powerSvg: $('power-svg'),
+    powerMeta: $('power-meta'),
+    cadenceSvg: $('cadence-svg'),
+    cadenceMeta: $('cadence-meta'),
     curveSvg: $('curve-svg'),
     curveForm: $('curve-form'),
     saveStatus: $('save-status'),
@@ -257,7 +261,64 @@
     els.historyMeta.textContent = `${winSec}s window`;
     renderHistoryChart(st.history || [], st.effective_bpm, pct);
     renderCurveChart(st.curve, st.bpm, st.effective_bpm);
+    updateTrainerCharts(st);
     renderDiscovery(st);
+  }
+
+  const TRAINER_HISTORY_LEN = 120;
+  const trainerHistory = { power: [], cadence: [] };
+  let lastTrainerSampleAt = 0;
+
+  function updateTrainerCharts(st) {
+    const now = Date.now();
+    if (st.trainer_connected && now - lastTrainerSampleAt >= 950) {
+      lastTrainerSampleAt = now;
+      trainerHistory.power.push(st.power_watts || 0);
+      trainerHistory.cadence.push(st.cadence_rpm || 0);
+      if (trainerHistory.power.length > TRAINER_HISTORY_LEN) trainerHistory.power.shift();
+      if (trainerHistory.cadence.length > TRAINER_HISTORY_LEN) trainerHistory.cadence.shift();
+    }
+    const cfgs = [
+      ['power', els.powerSvg, els.powerMeta, 'W', 'var(--warn)', 50, 100],
+      ['cadence', els.cadenceSvg, els.cadenceMeta, 'rpm', 'var(--ok)', 20, 100],
+    ];
+    for (const [key, svg, meta, unit, color, step, minMax] of cfgs) {
+      if (!svg) continue;
+      const data = trainerHistory[key];
+      if (meta) {
+        if (data.length) {
+          const avg = Math.round(data.reduce((a, b) => a + b, 0) / data.length);
+          meta.textContent = `now ${data[data.length - 1]} ${unit} · avg ${avg} ${unit}`;
+        } else {
+          meta.textContent = '--';
+        }
+      }
+      renderSimpleChart(svg, data, unit, color, step, minMax);
+    }
+  }
+
+  function renderSimpleChart(svg, data, unit, color, step, minMax) {
+    const W = 480;
+    const H = 180;
+    const pad = { l: 38, r: 12, t: 14, b: 24 };
+    const pw = W - pad.l - pad.r;
+    const ph = H - pad.t - pad.b;
+    if (data.length === 0) {
+      svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="currentColor" opacity="0.5" font-size="13">Waiting for trainer samples…</text>`;
+      return;
+    }
+    const maxY = Math.max(minMax, Math.ceil(Math.max(...data) / step) * step);
+    const xOf = (i) => pad.l + (data.length <= 1 ? pw : (i / (data.length - 1)) * pw);
+    const yOf = (v) => pad.t + ph - (Math.max(0, Math.min(maxY, v)) / maxY) * ph;
+    const grid = [0, maxY / 2, maxY].map((val) => {
+      const y = yOf(val).toFixed(1);
+      return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3" />
+              <text x="${pad.l - 6}" y="${Number(y) + 4}" text-anchor="end" fill="var(--muted)" font-size="11">${Math.round(val)}</text>`;
+    }).join('');
+    const d = data.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+    svg.innerHTML = `${grid}<path d="${d}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+      <text x="${pad.l}" y="${H - 5}" fill="var(--muted)" font-size="11">-${data.length}s</text>
+      <text x="${W - pad.r}" y="${H - 5}" text-anchor="end" fill="var(--muted)" font-size="11">now (${unit})</text>`;
   }
 
   function renderHistoryChart(history, effBpm, pct) {
@@ -283,12 +344,18 @@
     const yOf = (bpm) => pad.t + ph - ((bpm - minY) / (maxY - minY)) * ph;
 
     // Build contiguous segments for non-zero readings
+    // Sensors such as the Polar H10 deliver notifications with jitter, so single
+    // 1s slots are often empty. Bridge gaps up to MAX_GAP seconds; only longer
+    // gaps break the line.
+    const MAX_GAP = 5;
     let segments = [];
     let cur = [];
+    let gap = 0;
     for (let i = 0; i < history.length; i++) {
       if (history[i] > 0) {
         cur.push([xOf(i), yOf(history[i])]);
-      } else if (cur.length > 0) {
+        gap = 0;
+      } else if (cur.length > 0 && ++gap > MAX_GAP) {
         segments.push(cur);
         cur = [];
       }
@@ -302,6 +369,9 @@
     }).join('');
 
     const paths = segments.map((pts) => {
+      if (pts.length === 1) {
+        return `<circle cx="${pts[0][0].toFixed(1)}" cy="${pts[0][1].toFixed(1)}" r="2.2" fill="var(--brand)" />`;
+      }
       const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
       return `<path d="${d}" fill="none" stroke="var(--brand)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`;
     }).join('');
