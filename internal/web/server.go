@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -303,6 +304,40 @@ func NewHandler(bridge *Bridge) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, detail)
+	})
+
+	mux.HandleFunc("GET /api/workouts/{id}/ecg/summary", func(w http.ResponseWriter, r *http.Request) {
+		store := bridge.WorkoutStore()
+		if store == nil {
+			writeErr(w, http.StatusNotFound, workout.ErrNotFound.Error())
+			return
+		}
+		summary, err := store.GetECGSummary(r.PathValue("id"))
+		if err != nil {
+			writeWorkoutErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, summary)
+	})
+
+	mux.HandleFunc("GET /api/workouts/{id}/ecg/strip", func(w http.ResponseWriter, r *http.Request) {
+		store := bridge.WorkoutStore()
+		if store == nil {
+			writeErr(w, http.StatusNotFound, workout.ErrNotFound.Error())
+			return
+		}
+		q := r.URL.Query()
+		startSec, _ := strconv.ParseFloat(q.Get("start_s"), 64)
+		durSec, _ := strconv.ParseFloat(q.Get("duration_s"), 64)
+		if durSec <= 0 {
+			durSec = 10
+		}
+		strip, err := store.GetECGStrip(r.PathValue("id"), startSec, durSec)
+		if err != nil {
+			writeWorkoutErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, strip)
 	})
 
 	mux.HandleFunc("GET /api/workouts/{id}/export", func(w http.ResponseWriter, r *http.Request) {

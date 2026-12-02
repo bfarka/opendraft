@@ -78,6 +78,13 @@
     refreshWorkoutsBtn: $('refresh-workouts-btn'),
     workoutsEmpty: $('workouts-empty'),
     workoutsList: $('workouts-list'),
+    trainingTrendsCard: $('training-trends-card'),
+    trainingTrendsMeta: $('training-trends-meta'),
+    trainingReadinessBadge: $('training-readiness-badge'),
+    trainingTrendsGrid: $('training-trends-grid'),
+    trainingEfTrend: $('training-ef-trend'),
+    trainingEfLatest: $('training-ef-latest'),
+    trainingEfSvg: $('training-ef-svg'),
     workoutDetailCard: $('workout-detail-card'),
     workoutDetailTitle: $('workout-detail-title'),
     workoutDetailMeta: $('workout-detail-meta'),
@@ -85,7 +92,19 @@
     workoutExportCsv: $('workout-export-csv'),
     workoutDeleteBtn: $('workout-delete-btn'),
     workoutStatsGrid: $('workout-stats-grid'),
-    workoutChartSvg: $('workout-chart-svg'),
+    workoutSmoothGroup: $('workout-smooth-group'),
+    workoutResetZoomBtn: $('workout-reset-zoom-btn'),
+    workoutScrubReadout: $('workout-scrub-readout'),
+    workoutSelectionBar: $('workout-selection-bar'),
+    workoutChartsContainer: $('workout-charts-container'),
+    workoutZonesGrid: $('workout-zones-grid'),
+    workoutEcgSection: $('workout-ecg-section'),
+    workoutEcgStats: $('workout-ecg-stats'),
+    workoutEcgBookmarks: $('workout-ecg-bookmarks'),
+    workoutEcgStripLabel: $('workout-ecg-strip-label'),
+    workoutEcgPrevBtn: $('workout-ecg-prev-btn'),
+    workoutEcgNextBtn: $('workout-ecg-next-btn'),
+    workoutEcgCanvas: $('workout-ecg-canvas'),
     ekgCard: $('ekg-card'),
     ekgMeta: $('ekg-meta'),
     ekgCanvas: $('ekg-canvas'),
@@ -96,6 +115,11 @@
   let curveInitialized = false;
   let selectedScanTransport = 'all';
   let selectedWorkoutId = null;
+  let currentWorkoutDetail = null;
+  let workoutSmoothSec = 15;
+  let workoutZoomRange = null;
+  let currentECGSummary = null;
+  let currentECGStripStart = 0;
   const EKG_WINDOW_SAMPLES = 520; // ~4s at 130 Hz
   const ekgBuffer = [];
   let ekgSampleRate = 130;
@@ -848,6 +872,7 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const list = data.workouts || [];
+      renderTrainingTrends(list);
       renderWorkoutsList(list);
       if (list.length > 0) {
         const target = selectedWorkoutId && list.some((w) => w.id === selectedWorkoutId)
@@ -930,10 +955,239 @@
     }
   }
 
+  function computeNormalizedPower(powers) {
+    if (!powers || powers.length < 30) return null;
+    let sum4 = 0;
+    let count = 0;
+    let winSum = 0;
+    for (let i = 0; i < powers.length; i++) {
+      winSum += powers[i];
+      if (i >= 30) winSum -= powers[i - 30];
+      if (i >= 29) {
+        const avg30 = winSum / 30;
+        sum4 += avg30 * avg30 * avg30 * avg30;
+        count++;
+      }
+    }
+    return count > 0 ? Math.pow(sum4 / count, 0.25) : null;
+  }
+
+  function computeSliceStats(samples) {
+    const n = samples.length;
+    if (n === 0) return null;
+    const dur = Math.max(1, (samples[n - 1].elapsed_s || 0) - (samples[0].elapsed_s || 0));
+    let hrSum = 0, hrCount = 0, hrMax = 0;
+    let pSum = 0, pMax = 0, hasPower = false;
+    let cadSum = 0, cadCount = 0, cadMax = 0;
+    let fanSum = 0, fanMax = 0;
+    const powers = [];
+
+    for (let i = 0; i < n; i++) {
+      const m = samples[i].metrics || {};
+      const hr = m.hr_bpm || 0;
+      if (hr > 0) {
+        hrSum += hr;
+        hrCount++;
+        if (hr > hrMax) hrMax = hr;
+      }
+      const p = m.power_w || 0;
+      if (m.power_w !== undefined) hasPower = true;
+      powers.push(p);
+      pSum += p;
+      if (p > pMax) pMax = p;
+
+      const cad = m.cadence_rpm || 0;
+      if (cad > 0) {
+        cadSum += cad;
+        cadCount++;
+        if (cad > cadMax) cadMax = cad;
+      }
+      const fan = m.fan_applied_pct || 0;
+      fanSum += fan;
+      if (fan > fanMax) fanMax = fan;
+    }
+
+    const avgPower = hasPower ? pSum / n : null;
+    const np = hasPower && pMax > 0 ? computeNormalizedPower(powers) : null;
+    const workKJ = hasPower && pMax > 0 ? pSum / 1000 : null;
+    const avgHR = hrCount > 0 ? hrSum / hrCount : null;
+    const ef = avgHR && (np || avgPower) ? (np || avgPower) / avgHR : null;
+
+    // Aerobic decoupling (Pw:HR) across active pedaling samples (>=10 min)
+    let decouplingPct = null;
+    const active = [];
+    let torqueSum = 0, torqueCount = 0;
+    for (let i = 0; i < n; i++) {
+      const m = samples[i].metrics || {};
+      const p = m.power_w || 0;
+      const hr = m.hr_bpm || 0;
+      const cad = m.cadence_rpm || 0;
+      if (p > 0 && hr > 0) active.push({ p, hr });
+      if (p > 0 && cad > 0) {
+        torqueSum += p / (2 * Math.PI * (cad / 60));
+        torqueCount++;
+      }
+    }
+    if (active.length >= 600) {
+      const mid = Math.floor(active.length / 2);
+      const halfEF = (arr) => {
+        let ps = 0, hs = 0;
+        for (let i = 0; i < arr.length; i++) { ps += arr[i].p; hs += arr[i].hr; }
+        return hs > 0 ? (ps / arr.length) / (hs / arr.length) : 0;
+      };
+      const ef1 = halfEF(active.slice(0, mid));
+      const ef2 = halfEF(active.slice(mid));
+      if (ef1 > 0 && ef2 > 0) {
+        decouplingPct = ((ef1 - ef2) / ef1) * 100;
+      }
+    }
+
+    // Best 60-second HR recovery drop from >=75% of peak HR
+    let hrr60 = null;
+    if (hrMax > 0 && n > 60) {
+      const minStartHR = hrMax * 0.75;
+      let j = 0;
+      for (let i = 0; i < n; i++) {
+        const hrI = (samples[i].metrics && samples[i].metrics.hr_bpm) || 0;
+        if (hrI < minStartHR) continue;
+        const targetT = (samples[i].elapsed_s || 0) + 60;
+        while (j < n && (samples[j].elapsed_s || 0) < targetT) j++;
+        if (j >= n) break;
+        const dt = (samples[j].elapsed_s || 0) - (samples[i].elapsed_s || 0);
+        const hrJ = (samples[j].metrics && samples[j].metrics.hr_bpm) || 0;
+        if (dt >= 55 && dt <= 65 && hrJ > 0) {
+          const drop = hrI - hrJ;
+          if (hrr60 === null || drop > hrr60) hrr60 = drop;
+        }
+      }
+    }
+
+    return {
+      durationSec: dur,
+      avgHR,
+      maxHR: hrCount > 0 ? hrMax : null,
+      avgPower,
+      maxPower: hasPower ? pMax : null,
+      np,
+      vi: np && avgPower > 0 ? np / avgPower : null,
+      workKJ,
+      ef,
+      decouplingPct,
+      hrr60,
+      avgTorque: torqueCount > 0 ? torqueSum / torqueCount : null,
+      avgCadence: cadCount > 0 ? cadSum / cadCount : null,
+      maxCadence: cadCount > 0 ? cadMax : null,
+      avgFan: fanSum / n,
+      maxFan: fanMax,
+    };
+  }
+
+  function renderTrainingTrends(workouts) {
+    if (!els.trainingTrendsCard) return;
+    if (!workouts || workouts.length === 0) {
+      els.trainingTrendsCard.hidden = true;
+      return;
+    }
+    els.trainingTrendsCard.hidden = false;
+
+    const latestTs = Date.parse(workouts[0].started_at) || 0;
+    const refNow = Math.max(Date.now(), latestTs);
+    const ms7d = 7 * 86400 * 1000;
+    const ms28d = 28 * 86400 * 1000;
+
+    let cnt7 = 0, dur7 = 0, kj7 = 0, load7 = 0;
+    let cnt28 = 0, dur28 = 0, kj28 = 0, load28 = 0;
+    const efPoints = [];
+
+    for (const w of workouts) {
+      const ts = Date.parse(w.started_at);
+      if (Number.isNaN(ts)) continue;
+      const age = refNow - ts;
+      const dur = w.duration_s || 0;
+      const st = w.stats || {};
+      const pAvg = st.power_w ? st.power_w.avg : 0;
+      const hrAvg = st.hr_bpm ? st.hr_bpm.avg : 0;
+      const kj = pAvg > 0 ? (pAvg * dur) / 1000 : 0;
+      const load = kj > 0 ? kj : (hrAvg > 0 ? (dur / 60) * hrAvg : dur / 60);
+
+      if (age <= ms7d) {
+        cnt7++;
+        dur7 += dur;
+        kj7 += kj;
+        load7 += load;
+      }
+      if (age <= ms28d) {
+        cnt28++;
+        dur28 += dur;
+        kj28 += kj;
+        load28 += load;
+      }
+      if (pAvg > 0 && hrAvg > 0) {
+        efPoints.push({ ts, ef: pAvg / hrAvg, started_at: w.started_at });
+      }
+    }
+
+    const chronicWeekly = load28 / 4;
+    const ratio = chronicWeekly > 0 ? load7 / chronicWeekly : 1;
+    let badgeText = 'Baseline';
+    let badgeKind = 'muted';
+    if (cnt28 >= 2 && chronicWeekly > 0) {
+      if (ratio < 0.8) { badgeText = `Fresh (${ratio.toFixed(2)}×)`; badgeKind = 'ok'; }
+      else if (ratio <= 1.3) { badgeText = `Optimal (${ratio.toFixed(2)}×)`; badgeKind = 'brand'; }
+      else { badgeText = `High Strain (${ratio.toFixed(2)}×)`; badgeKind = 'warn'; }
+    }
+    setBadge(els.trainingReadinessBadge, badgeText, badgeKind);
+
+    const kpis = [
+      ['7d Sessions', String(cnt7)],
+      ['7d Time', formatDuration(dur7)],
+      ['7d Work', kj7 > 0 ? `${Math.round(kj7)} kJ` : '—'],
+      ['28d Sessions', String(cnt28)],
+      ['28d Time', formatDuration(dur28)],
+      ['28d Work', kj28 > 0 ? `${Math.round(kj28)} kJ` : '—'],
+    ];
+    els.trainingTrendsGrid.innerHTML = '';
+    for (const [label, val] of kpis) {
+      const box = document.createElement('div');
+      box.className = 'workout-stat';
+      box.innerHTML = `<div class="workout-stat-label">${label}</div><div class="workout-stat-val">${val}</div>`;
+      els.trainingTrendsGrid.appendChild(box);
+    }
+
+    if (efPoints.length >= 2) {
+      els.trainingEfTrend.hidden = false;
+      const chronological = efPoints.slice(0, 14).reverse();
+      const latestEF = chronological[chronological.length - 1].ef;
+      const prevEF = chronological[chronological.length - 2].ef;
+      const delta = latestEF - prevEF;
+      els.trainingEfLatest.textContent = `Latest ${latestEF.toFixed(2)} W/bpm (${delta >= 0 ? '+' : ''}${delta.toFixed(2)})`;
+
+      const W = 600, H = 68, px = 12, py = 10;
+      const vals = chronological.map((p) => p.ef);
+      const minV = Math.min(...vals) * 0.96;
+      const maxV = Math.max(...vals) * 1.04;
+      const span = Math.max(0.1, maxV - minV);
+      const pts = chronological.map((p, i) => {
+        const x = px + (i / (chronological.length - 1)) * (W - 2 * px);
+        const y = H - py - ((p.ef - minV) / span) * (H - 2 * py);
+        return [x, y];
+      });
+      const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+      const dots = pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${i === pts.length - 1 ? 3.5 : 2.5}" fill="var(--brand)" />`).join('');
+      els.trainingEfSvg.innerHTML = `<path d="${d}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linejoin="round" />${dots}`;
+    } else {
+      els.trainingEfTrend.hidden = true;
+    }
+  }
+
   function renderWorkoutDetail(detail) {
+    currentWorkoutDetail = detail;
+    workoutZoomRange = null;
     const hdr = detail.header || {};
     const sum = detail.summary || {};
     const stats = sum.stats || {};
+    const samples = detail.samples || [];
+
     els.workoutDetailCard.hidden = false;
     els.workoutDetailTitle.textContent = formatDateTime(hdr.started_at);
     const metaParts = [
@@ -945,26 +1199,47 @@
       metaParts.push(`${hdr.hr_device.name}${bat}`);
     }
     if (hdr.fan_device?.name) metaParts.push(hdr.fan_device.name);
+    if (hdr.curve) {
+      metaParts.push(`Curve ${hdr.curve.min_hr}–${hdr.curve.max_hr} bpm → ${hdr.curve.min_speed}–${hdr.curve.max_speed}%`);
+    }
     els.workoutDetailMeta.textContent = metaParts.join(' · ');
 
     const encId = encodeURIComponent(hdr.id);
     els.workoutExportJsonl.href = `/api/workouts/${encId}/export?format=jsonl`;
     els.workoutExportCsv.href = `/api/workouts/${encId}/export?format=csv`;
 
+    const slice = computeSliceStats(samples);
     const statItems = [
       ['Duration', formatDuration(sum.duration_s)],
+    ];
+    if (stats.power_w && slice && slice.maxPower > 0) {
+      statItems.push(['Avg Power', `${Math.round(stats.power_w.avg)} W`]);
+      if (slice.np) statItems.push(['Norm Power', `${Math.round(slice.np)} W`]);
+      statItems.push(['Max Power', `${Math.round(stats.power_w.max)} W`]);
+      if (slice.workKJ != null) statItems.push(['Total Work', `${Math.round(slice.workKJ)} kJ`]);
+      if (slice.vi) statItems.push(['Variability', slice.vi.toFixed(2)]);
+      if (slice.ef) statItems.push(['Efficiency (EF)', `${slice.ef.toFixed(2)} W/bpm`]);
+      if (slice.decouplingPct != null) {
+        const sign = slice.decouplingPct >= 0 ? '+' : '';
+        statItems.push(['Decoupling', `${sign}${slice.decouplingPct.toFixed(1)}%`]);
+      }
+      if (slice.avgTorque != null) statItems.push(['Avg Torque', `${slice.avgTorque.toFixed(1)} N·m`]);
+    }
+    statItems.push(
       ['Avg HR', stats.hr_bpm ? `${Math.round(stats.hr_bpm.avg)} bpm` : '—'],
       ['Max HR', stats.hr_bpm ? `${Math.round(stats.hr_bpm.max)} bpm` : '—'],
+    );
+    if (slice && slice.hrr60 != null) {
+      statItems.push(['HRR (60s)', `-${Math.round(slice.hrr60)} bpm`]);
+    }
+    if (stats.cadence_rpm && stats.cadence_rpm.max > 0) {
+      statItems.push(['Avg Cadence', `${Math.round(stats.cadence_rpm.avg)} rpm`]);
+      statItems.push(['Max Cadence', `${Math.round(stats.cadence_rpm.max)} rpm`]);
+    }
+    statItems.push(
       ['Avg Fan', stats.fan_applied_pct ? `${Math.round(stats.fan_applied_pct.avg)}%` : '—'],
       ['Max Fan', stats.fan_applied_pct ? `${Math.round(stats.fan_applied_pct.max)}%` : '—'],
-    ];
-    if (stats.power_w) {
-      statItems.push(['Avg Power', `${Math.round(stats.power_w.avg)} W`]);
-      statItems.push(['Max Power', `${Math.round(stats.power_w.max)} W`]);
-    }
-    if (stats.cadence_rpm) {
-      statItems.push(['Avg Cadence', `${Math.round(stats.cadence_rpm.avg)} rpm`]);
-    }
+    );
 
     els.workoutStatsGrid.innerHTML = '';
     for (const [label, val] of statItems) {
@@ -980,94 +1255,793 @@
       els.workoutStatsGrid.appendChild(box);
     }
 
-    renderWorkoutChart(detail.samples || []);
+    // Default to Raw for very short workouts (<60s), otherwise 15s
+    const defaultSmooth = samples.length < 60 ? 1 : 15;
+    setWorkoutSmoothing(defaultSmooth, false);
+    renderWorkoutChartsAndZones();
+    loadWorkoutECGSummary(hdr.id);
   }
 
-  function renderWorkoutChart(samples) {
-    const svg = els.workoutChartSvg;
-    const W = 640;
-    const H = 240;
-    const pad = { l: 42, r: 42, t: 16, b: 28 };
-    const pw = W - pad.l - pad.r;
-    const ph = H - pad.t - pad.b;
+  function setWorkoutSmoothing(sec, rerender = true) {
+    workoutSmoothSec = sec;
+    if (els.workoutSmoothGroup) {
+      for (const btn of els.workoutSmoothGroup.querySelectorAll('button[data-smooth]')) {
+        btn.setAttribute('aria-pressed', String(Number(btn.dataset.smooth) === sec));
+      }
+    }
+    if (rerender && currentWorkoutDetail) {
+      renderWorkoutChartsAndZones();
+    }
+  }
 
-    if (!samples || samples.length === 0) {
-      svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="var(--muted)" font-size="13">No samples recorded</text>`;
+  function smoothSeries(vals, windowSec, skipZero) {
+    if (windowSec <= 1 || vals.length < 2) return vals.slice();
+    const half = Math.floor(windowSec / 2);
+    const out = new Array(vals.length);
+    for (let i = 0; i < vals.length; i++) {
+      if (skipZero && vals[i] <= 0) {
+        out[i] = 0;
+        continue;
+      }
+      const lo = Math.max(0, i - half);
+      const hi = Math.min(vals.length - 1, i + half);
+      let sum = 0;
+      let cnt = 0;
+      for (let j = lo; j <= hi; j++) {
+        if (skipZero && vals[j] <= 0) continue;
+        sum += vals[j];
+        cnt++;
+      }
+      out[i] = cnt > 0 ? sum / cnt : vals[i];
+    }
+    return out;
+  }
+
+  function downsampleBuckets(samples, vals, maxBuckets) {
+    const n = samples.length;
+    if (n <= maxBuckets) {
+      return samples.map((s, i) => ({
+        elapsed_s: s.elapsed_s || 0,
+        avg: vals[i],
+        min: vals[i],
+        max: vals[i],
+      }));
+    }
+    const buckets = [];
+    const step = n / maxBuckets;
+    for (let b = 0; b < maxBuckets; b++) {
+      const i0 = Math.floor(b * step);
+      const i1 = Math.min(n, Math.floor((b + 1) * step));
+      if (i1 <= i0) continue;
+      let sum = 0, minV = Infinity, maxV = -Infinity, cnt = 0;
+      let tSum = 0;
+      for (let i = i0; i < i1; i++) {
+        const v = vals[i];
+        tSum += samples[i].elapsed_s || 0;
+        if (v > 0 || !Number.isNaN(v)) {
+          sum += v;
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+          cnt++;
+        }
+      }
+      buckets.push({
+        elapsed_s: tSum / (i1 - i0),
+        avg: cnt > 0 ? sum / cnt : 0,
+        min: minV === Infinity ? 0 : minV,
+        max: maxV === -Infinity ? 0 : maxV,
+      });
+    }
+    return buckets;
+  }
+
+  function niceTicks(minVal, maxVal, targetCount = 4) {
+    const span = Math.max(1, maxVal - minVal);
+    const roughStep = span / Math.max(1, targetCount - 1);
+    const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+    const norm = roughStep / mag;
+    let step = mag;
+    if (norm > 5) step = 10 * mag;
+    else if (norm > 2.5) step = 5 * mag;
+    else if (norm > 1.5) step = 2 * mag;
+    const start = Math.floor(minVal / step) * step;
+    const ticks = [];
+    for (let v = start; v <= maxVal + step * 0.01; v += step) {
+      if (v >= minVal - step * 0.01) ticks.push(Math.round(v * 100) / 100);
+    }
+    return ticks;
+  }
+
+  function findNearestSampleIndex(samples, targetSec) {
+    let lo = 0;
+    let hi = samples.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((samples[mid].elapsed_s || 0) < targetSec) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) {
+      const dPrev = Math.abs((samples[lo - 1].elapsed_s || 0) - targetSec);
+      const dCurr = Math.abs((samples[lo].elapsed_s || 0) - targetSec);
+      if (dPrev < dCurr) return lo - 1;
+    }
+    return lo;
+  }
+
+  function renderWorkoutChartsAndZones() {
+    const detail = currentWorkoutDetail;
+    if (!detail) return;
+    const allSamples = detail.samples || [];
+    const hdr = detail.header || {};
+    const container = els.workoutChartsContainer;
+    container.innerHTML = '';
+
+    if (allSamples.length === 0) {
+      container.innerHTML = '<div class="muted" style="padding:1.5rem;text-align:center">No samples recorded</div>';
+      els.workoutZonesGrid.innerHTML = '';
       return;
     }
 
-    const hrs = samples.map((s) => (s.metrics && s.metrics.hr_bpm) || 0);
-    const fans = samples.map((s) => (s.metrics && s.metrics.fan_applied_pct) || 0);
-    const powers = samples.map((s) => (s.metrics && s.metrics.power_w) || 0);
-    const cadences = samples.map((s) => (s.metrics && s.metrics.cadence_rpm) || 0);
-    const validHrs = hrs.filter((v) => v > 0);
-    const validPowers = powers.filter((v) => v > 0);
-    const validCadences = cadences.filter((v) => v > 0);
-    const minHR = validHrs.length ? Math.max(40, Math.min(...validHrs) - 10) : 60;
-    const maxHR = validHrs.length ? Math.min(230, Math.max(...validHrs) + 10) : 180;
-    const hrRange = Math.max(10, maxHR - minHR);
-    const maxPower = validPowers.length ? Math.max(100, Math.ceil(Math.max(...validPowers) / 50) * 50) : 400;
-    const maxCadence = validCadences.length ? Math.max(100, Math.ceil(Math.max(...validCadences) / 20) * 20) : 120;
+    const totalStart = allSamples[0].elapsed_s || 0;
+    const totalEnd = Math.max(totalStart + 1, allSamples[allSamples.length - 1].elapsed_s || allSamples.length - 1);
+    const isZoomed = Boolean(workoutZoomRange);
+    const startSec = isZoomed ? workoutZoomRange[0] : totalStart;
+    const endSec = isZoomed ? workoutZoomRange[1] : totalEnd;
 
-    const maxElapsed = Math.max(1, samples[samples.length - 1].elapsed_s || samples.length - 1);
-    const xOf = (s) => pad.l + ((s.elapsed_s || 0) / maxElapsed) * pw;
-    const yHR = (bpm) => pad.t + ph - ((Math.max(minHR, Math.min(maxHR, bpm)) - minHR) / hrRange) * ph;
-    const yFan = (pct) => pad.t + ph - (Math.max(0, Math.min(100, pct)) / 100) * ph;
-    const yPower = (w) => pad.t + ph - (Math.max(0, Math.min(maxPower, w)) / maxPower) * ph;
-    const yCadence = (rpm) => pad.t + ph - (Math.max(0, Math.min(maxCadence, rpm)) / maxCadence) * ph;
+    const visibleSamples = isZoomed
+      ? allSamples.filter((s) => (s.elapsed_s || 0) >= startSec && (s.elapsed_s || 0) <= endSec)
+      : allSamples;
 
-    const grid = [0, 50, 100].map((pct) => {
-      const y = yFan(pct).toFixed(1);
-      const hrTick = Math.round(minHR + (pct / 100) * hrRange);
-      return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3" />
-              <text x="${pad.l - 6}" y="${Number(y) + 4}" text-anchor="end" fill="var(--err)" font-size="11">${hrTick}</text>
-              <text x="${W - pad.r + 6}" y="${Number(y) + 4}" text-anchor="start" fill="var(--brand)" font-size="11">${pct}%</text>`;
-    }).join('');
+    if (els.workoutResetZoomBtn) {
+      els.workoutResetZoomBtn.hidden = !isZoomed;
+    }
+    if (els.workoutSelectionBar) {
+      if (isZoomed && visibleSamples.length > 0) {
+        const sl = computeSliceStats(visibleSamples);
+        const parts = [`Selected ${formatDuration(startSec)} – ${formatDuration(endSec)} (${formatDuration(sl.durationSec)})`];
+        if (sl.avgPower != null && sl.maxPower > 0) {
+          parts.push(`Avg ${Math.round(sl.avgPower)} W`);
+          if (sl.np) parts.push(`NP ${Math.round(sl.np)} W`);
+          parts.push(`Max ${Math.round(sl.maxPower)} W`);
+        }
+        if (sl.avgHR != null) parts.push(`Avg HR ${Math.round(sl.avgHR)} bpm (Max ${Math.round(sl.maxHR)})`);
+        if (sl.avgCadence != null) parts.push(`Avg Cad ${Math.round(sl.avgCadence)} rpm`);
+        parts.push(`Avg Fan ${Math.round(sl.avgFan)}%`);
+        els.workoutSelectionBar.textContent = parts.join(' · ');
+        els.workoutSelectionBar.hidden = false;
+      } else {
+        els.workoutSelectionBar.hidden = true;
+      }
+    }
 
-    const fanPath = samples.map((s, i) => `${i === 0 ? 'M' : 'L'}${xOf(s).toFixed(1)},${yFan(fans[i]).toFixed(1)}`).join(' ');
+    if (visibleSamples.length === 0) {
+      container.innerHTML = '<div class="muted" style="padding:1.5rem;text-align:center">No samples in selected range</div>';
+      return;
+    }
 
-    const buildSegmentedPaths = (vals, yFn, color, width) => {
-      const segs = [];
-      let seg = [];
-      for (let i = 0; i < samples.length; i++) {
-        if (vals[i] > 0) {
-          seg.push([xOf(samples[i]), yFn(vals[i])]);
-        } else if (seg.length > 0) {
-          segs.push(seg);
-          seg = [];
+    const hasPower = allSamples.some((s) => (s.metrics && s.metrics.power_w) > 0);
+    const hasHR = allSamples.some((s) => (s.metrics && s.metrics.hr_bpm) > 0);
+    const hasEffHR = allSamples.some((s) => (s.metrics && s.metrics.effective_bpm) > 0);
+    const hasCadence = allSamples.some((s) => (s.metrics && s.metrics.cadence_rpm) > 0);
+
+    const W = 800;
+    const pad = { l: 52, r: 16, t: 10, b: 8 };
+    const pw = W - pad.l - pad.r;
+    const spanSec = Math.max(1, endSec - startSec);
+    const xOf = (sec) => pad.l + ((sec - startSec) / spanSec) * pw;
+
+    const tracks = [];
+    if (hasPower) {
+      const raw = visibleSamples.map((s) => (s.metrics && s.metrics.power_w) || 0);
+      const maxP = Math.max(100, Math.ceil(Math.max(...raw) * 1.08 / 50) * 50);
+      const avgP = raw.reduce((a, b) => a + b, 0) / raw.length;
+      tracks.push({
+        id: 'power',
+        title: 'Power',
+        unit: 'W',
+        color: '#a855f7',
+        fillId: 'grad-power',
+        height: 132,
+        minY: 0,
+        maxY: maxP,
+        values: smoothSeries(raw, workoutSmoothSec, false),
+        rawValues: raw,
+        summary: `Avg ${Math.round(avgP)} W · Max ${Math.round(Math.max(...raw))} W`,
+        refLines: [{ value: avgP, label: `Avg ${Math.round(avgP)}W`, color: '#a855f7' }],
+      });
+    }
+
+    if (hasHR) {
+      const raw = visibleSamples.map((s) => (s.metrics && s.metrics.hr_bpm) || 0);
+      const valid = raw.filter((v) => v > 0);
+      const effRaw = hasEffHR ? visibleSamples.map((s) => (s.metrics && s.metrics.effective_bpm) || 0) : null;
+      const allVals = effRaw ? valid.concat(effRaw.filter((v) => v > 0)) : valid;
+      const minHR = Math.max(40, Math.floor((Math.min(...allVals) - 8) / 10) * 10);
+      const maxHR = Math.min(230, Math.ceil((Math.max(...allVals) + 8) / 10) * 10);
+      const avgHR = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 0;
+      const refLines = [];
+      if (hdr.curve) {
+        if (hdr.curve.min_hr >= minHR && hdr.curve.min_hr <= maxHR) {
+          refLines.push({ value: hdr.curve.min_hr, label: `Entry ${hdr.curve.min_hr}`, color: 'var(--muted)' });
+        }
+        if (hdr.curve.max_hr >= minHR && hdr.curve.max_hr <= maxHR) {
+          refLines.push({ value: hdr.curve.max_hr, label: `Max Fan ${hdr.curve.max_hr}`, color: 'var(--warn)' });
         }
       }
-      if (seg.length > 0) segs.push(seg);
-      return segs.map((pts) => {
-        const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-        return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" />`;
+      tracks.push({
+        id: 'hr',
+        title: 'Heart Rate',
+        unit: 'bpm',
+        color: 'var(--err)',
+        fillId: 'grad-hr',
+        height: 140,
+        minY: minHR,
+        maxY: Math.max(minHR + 10, maxHR),
+        values: smoothSeries(raw, workoutSmoothSec, true),
+        rawValues: raw,
+        overlayValues: effRaw ? smoothSeries(effRaw, Math.min(workoutSmoothSec, 5), true) : null,
+        overlayColor: '#fb923c',
+        overlayLabel: hdr.curve ? `Eff P${hdr.curve.percentile}` : 'Effective',
+        skipZero: true,
+        summary: `Avg ${Math.round(avgHR)} bpm · Max ${Math.round(Math.max(...valid))} bpm`,
+        refLines,
+      });
+    }
+
+    if (hasCadence) {
+      const raw = visibleSamples.map((s) => (s.metrics && s.metrics.cadence_rpm) || 0);
+      const valid = raw.filter((v) => v > 0);
+      const maxC = Math.max(100, Math.ceil(Math.max(...raw) * 1.08 / 20) * 20);
+      const avgC = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 0;
+      tracks.push({
+        id: 'cadence',
+        title: 'Cadence',
+        unit: 'rpm',
+        color: 'var(--ok)',
+        fillId: 'grad-cadence',
+        height: 112,
+        minY: 0,
+        maxY: maxC,
+        values: smoothSeries(raw, workoutSmoothSec, false),
+        rawValues: raw,
+        summary: `Avg ${Math.round(avgC)} rpm · Max ${Math.round(Math.max(...raw))} rpm`,
+        refLines: [],
+      });
+    }
+
+    {
+      const raw = visibleSamples.map((s) => (s.metrics && s.metrics.fan_applied_pct) || 0);
+      const avgF = raw.reduce((a, b) => a + b, 0) / raw.length;
+      tracks.push({
+        id: 'fan',
+        title: 'Fan Speed',
+        unit: '%',
+        color: 'var(--brand)',
+        fillId: 'grad-fan',
+        height: 112,
+        minY: 0,
+        maxY: 100,
+        values: smoothSeries(raw, Math.min(workoutSmoothSec, 5), false),
+        rawValues: raw,
+        summary: `Avg ${Math.round(avgF)}% · Max ${Math.round(Math.max(...raw))}%`,
+        refLines: [],
+      });
+    }
+
+    const trackElements = [];
+    for (const tr of tracks) {
+      const H = tr.height;
+      const ph = H - pad.t - pad.b;
+      const yRange = Math.max(1, tr.maxY - tr.minY);
+      const yOf = (v) => pad.t + ph - ((Math.max(tr.minY, Math.min(tr.maxY, v)) - tr.minY) / yRange) * ph;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'workout-track';
+
+      const head = document.createElement('div');
+      head.className = 'workout-track-head';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'workout-track-title';
+      titleEl.innerHTML = `<span class="legend-dot" style="background:${tr.color}"></span>${tr.title}`;
+      if (tr.overlayValues) {
+        const ov = document.createElement('span');
+        ov.className = 'workout-track-sub';
+        ov.innerHTML = `<span class="legend-dash" style="border-color:${tr.overlayColor}"></span>${tr.overlayLabel}`;
+        titleEl.appendChild(ov);
+      }
+      const sumEl = document.createElement('span');
+      sumEl.className = 'workout-track-summary muted';
+      sumEl.textContent = tr.summary;
+      head.append(titleEl, sumEl);
+
+      const ticks = niceTicks(tr.minY, tr.maxY, 4);
+      const gridSvg = ticks.map((tv) => {
+        const y = yOf(tv).toFixed(1);
+        return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--border)" stroke-dasharray="2 3" opacity="0.7" />
+                <text x="${pad.l - 8}" y="${Number(y) + 3.5}" text-anchor="end" fill="var(--muted)" font-size="10.5">${tv}${tr.unit === '%' ? '%' : ''}</text>`;
       }).join('');
+
+      const refSvg = (tr.refLines || []).map((rf) => {
+        const y = yOf(rf.value).toFixed(1);
+        return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="${rf.color}" stroke-dasharray="4 4" stroke-width="1" opacity="0.65" />
+                <text x="${W - pad.r - 4}" y="${Number(y) - 3}" text-anchor="end" fill="${rf.color}" font-size="9.5" opacity="0.85">${rf.label}</text>`;
+      }).join('');
+
+      const buckets = downsampleBuckets(visibleSamples, tr.values, 480);
+      let lineD = '';
+      let areaD = '';
+      let envD = '';
+      if (buckets.length > 0) {
+        const pts = buckets.map((b) => [xOf(b.elapsed_s), yOf(b.avg)]);
+        lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+        const baseY = yOf(tr.minY).toFixed(1);
+        areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${baseY} L${pts[0][0].toFixed(1)},${baseY} Z`;
+
+        if (visibleSamples.length > 480) {
+          const topPts = buckets.map((b) => `${xOf(b.elapsed_s).toFixed(1)},${yOf(b.max).toFixed(1)}`);
+          const botPts = buckets.slice().reverse().map((b) => `${xOf(b.elapsed_s).toFixed(1)},${yOf(b.min).toFixed(1)}`);
+          envD = `M${topPts.join(' L')} L${botPts.join(' L')} Z`;
+        }
+      }
+
+      let overlayPath = '';
+      if (tr.overlayValues) {
+        const ovBuckets = downsampleBuckets(visibleSamples, tr.overlayValues, 480);
+        const ovD = ovBuckets.map((b, i) => `${i === 0 ? 'M' : 'L'}${xOf(b.elapsed_s).toFixed(1)},${yOf(b.avg).toFixed(1)}`).join(' ');
+        overlayPath = `<path d="${ovD}" fill="none" stroke="${tr.overlayColor}" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.9" />`;
+      }
+
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'workout-track-svg');
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', `${tr.title} chart (${tr.summary})`);
+      svg.innerHTML = `
+        <defs>
+          <linearGradient id="${tr.fillId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${tr.color}" stop-opacity="0.32" />
+            <stop offset="100%" stop-color="${tr.color}" stop-opacity="0.03" />
+          </linearGradient>
+        </defs>
+        ${gridSvg}
+        ${refSvg}
+        ${envD ? `<path d="${envD}" fill="${tr.color}" opacity="0.12" />` : ''}
+        ${areaD ? `<path d="${areaD}" fill="url(#${tr.fillId})" />` : ''}
+        ${lineD ? `<path d="${lineD}" fill="none" stroke="${tr.color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" />` : ''}
+        ${overlayPath}
+        <rect class="chart-selection-rect" x="${pad.l}" y="${pad.t}" width="0" height="${ph}" fill="var(--brand)" opacity="0.18" hidden />
+        <line class="chart-crosshair" x1="0" y1="${pad.t}" x2="0" y2="${H - pad.b}" stroke="var(--text)" stroke-width="1" stroke-dasharray="3 2" opacity="0.6" hidden />
+        <circle class="chart-crosshair-dot" cx="0" cy="0" r="3.5" fill="${tr.color}" stroke="var(--surface)" stroke-width="1.5" hidden />
+      `;
+
+      wrap.append(head, svg);
+      container.appendChild(wrap);
+      trackElements.push({
+        track: tr,
+        svg,
+        yOf,
+        crosshair: svg.querySelector('.chart-crosshair'),
+        dot: svg.querySelector('.chart-crosshair-dot'),
+        selRect: svg.querySelector('.chart-selection-rect'),
+      });
+    }
+
+    // Shared Time Axis
+    const axisSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    axisSvg.setAttribute('class', 'workout-axis-svg');
+    axisSvg.setAttribute('viewBox', `0 0 ${W} 24`);
+    axisSvg.setAttribute('aria-hidden', 'true');
+    const tickCount = 6;
+    let axisHtml = `<line x1="${pad.l}" y1="1" x2="${W - pad.r}" y2="1" stroke="var(--border)" />`;
+    for (let i = 0; i <= tickCount; i++) {
+      const t = startSec + (i / tickCount) * spanSec;
+      const x = xOf(t).toFixed(1);
+      const anchor = i === 0 ? 'start' : (i === tickCount ? 'end' : 'middle');
+      axisHtml += `<line x1="${x}" y1="1" x2="${x}" y2="5" stroke="var(--border)" />
+                   <text x="${x}" y="18" text-anchor="${anchor}" fill="var(--muted)" font-size="10.5">${formatDuration(t)}</text>`;
+    }
+    axisSvg.innerHTML = axisHtml;
+    container.appendChild(axisSvg);
+
+    // Synchronized scrubbing & drag-to-zoom
+    let dragStartSec = null;
+    let dragCurrentSec = null;
+
+    const clientXToSvgX = (clientX) => {
+      const refSvg = trackElements[0]?.svg;
+      if (!refSvg) return pad.l;
+      const rect = refSvg.getBoundingClientRect();
+      if (rect.width <= 0) return pad.l;
+      return Math.max(pad.l, Math.min(W - pad.r, ((clientX - rect.left) / rect.width) * W));
     };
 
-    const hrPaths = buildSegmentedPaths(hrs, yHR, 'var(--err)', '2.2');
-    const powerPaths = validPowers.length ? buildSegmentedPaths(powers, yPower, 'var(--warn)', '1.8') : '';
-    const cadencePaths = validCadences.length ? buildSegmentedPaths(cadences, yCadence, 'var(--ok)', '1.6') : '';
+    const updateCrosshair = (clientX) => {
+      const svgX = clientXToSvgX(clientX);
+      const t = startSec + ((svgX - pad.l) / pw) * spanSec;
+      const idx = findNearestSampleIndex(visibleSamples, t);
+      const s = visibleSamples[idx];
+      if (!s) return;
+      const snapX = xOf(s.elapsed_s || 0).toFixed(1);
 
-    const legendItems = [
-      { label: 'HR (bpm)', color: 'var(--err)' },
-      { label: 'Fan (%)', color: 'var(--brand)' },
+      for (const te of trackElements) {
+        te.crosshair.setAttribute('x1', snapX);
+        te.crosshair.setAttribute('x2', snapX);
+        te.crosshair.removeAttribute('hidden');
+        const val = te.track.rawValues[idx] || 0;
+        te.dot.setAttribute('cx', snapX);
+        te.dot.setAttribute('cy', te.yOf(val).toFixed(1));
+        te.dot.removeAttribute('hidden');
+      }
+
+      if (els.workoutScrubReadout) {
+        const m = s.metrics || {};
+        const parts = [`<strong>${formatDuration(s.elapsed_s || 0)}</strong>`];
+        if (hasPower) parts.push(`<span style="color:#a855f7">${Math.round(m.power_w || 0)} W</span>`);
+        if (hasHR) {
+          const eff = m.effective_bpm ? ` (Eff ${Math.round(m.effective_bpm)})` : '';
+          parts.push(`<span style="color:var(--err)">${Math.round(m.hr_bpm || 0)} bpm${eff}</span>`);
+        }
+        if (hasCadence) parts.push(`<span style="color:var(--ok)">${Math.round(m.cadence_rpm || 0)} rpm</span>`);
+        parts.push(`<span style="color:var(--brand)">Fan ${Math.round(m.fan_applied_pct || 0)}%</span>`);
+        els.workoutScrubReadout.innerHTML = parts.join(' · ');
+      }
+    };
+
+    const hideCrosshair = () => {
+      for (const te of trackElements) {
+        te.crosshair.setAttribute('hidden', '');
+        te.dot.setAttribute('hidden', '');
+      }
+      if (els.workoutScrubReadout) {
+        els.workoutScrubReadout.textContent = 'Hover to inspect · Drag to zoom';
+      }
+    };
+
+    container.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      const svgX = clientXToSvgX(e.clientX);
+      dragStartSec = startSec + ((svgX - pad.l) / pw) * spanSec;
+      dragCurrentSec = dragStartSec;
+      container.setPointerCapture?.(e.pointerId);
+    };
+
+    container.onpointermove = (e) => {
+      updateCrosshair(e.clientX);
+      if (dragStartSec !== null) {
+        const svgX = clientXToSvgX(e.clientX);
+        dragCurrentSec = startSec + ((svgX - pad.l) / pw) * spanSec;
+        const x0 = xOf(Math.min(dragStartSec, dragCurrentSec));
+        const x1 = xOf(Math.max(dragStartSec, dragCurrentSec));
+        const w = Math.max(0, x1 - x0);
+        for (const te of trackElements) {
+          te.selRect.setAttribute('x', x0.toFixed(1));
+          te.selRect.setAttribute('width', w.toFixed(1));
+          te.selRect.removeAttribute('hidden');
+        }
+      }
+    };
+
+    container.onpointerup = () => {
+      if (dragStartSec !== null && dragCurrentSec !== null) {
+        const lo = Math.min(dragStartSec, dragCurrentSec);
+        const hi = Math.max(dragStartSec, dragCurrentSec);
+        for (const te of trackElements) {
+          te.selRect.setAttribute('hidden', '');
+        }
+        dragStartSec = null;
+        dragCurrentSec = null;
+        if (hi - lo >= 5) {
+          workoutZoomRange = [Math.floor(lo), Math.ceil(hi)];
+          renderWorkoutChartsAndZones();
+        } else if (currentECGSummary && currentECGSummary.has_ecg && currentWorkoutDetail?.header?.id) {
+          loadWorkoutECGStrip(currentWorkoutDetail.header.id, Math.max(0, lo - 5));
+        }
+      }
+    };
+
+    container.onpointerleave = () => {
+      if (dragStartSec === null) hideCrosshair();
+    };
+
+    container.ondblclick = () => {
+      if (workoutZoomRange) {
+        workoutZoomRange = null;
+        renderWorkoutChartsAndZones();
+      }
+    };
+
+    renderWorkoutZones(allSamples, hdr);
+  }
+
+  function buildZoneCard(title, rows, totalCount) {
+    const card = document.createElement('section');
+    card.className = 'workout-zone-card';
+    const h = document.createElement('h3');
+    h.className = 'workout-zone-title';
+    h.textContent = title;
+    card.appendChild(h);
+
+    const list = document.createElement('div');
+    list.className = 'workout-zone-list';
+    for (const r of rows) {
+      const pct = totalCount > 0 ? Math.round((r.count / totalCount) * 100) : 0;
+      const row = document.createElement('div');
+      row.className = 'workout-zone-row';
+      row.innerHTML = `
+        <div class="workout-zone-meta">
+          <span>${r.label}</span>
+          <span class="muted">${formatDuration(r.count)} (${pct}%)</span>
+        </div>
+        <div class="workout-zone-track">
+          <div class="workout-zone-fill" style="width:${pct}%;background:${r.color}"></div>
+        </div>
+      `;
+      list.appendChild(row);
+    }
+    card.appendChild(list);
+    return card;
+  }
+
+  function renderWorkoutZones(samples, hdr) {
+    const grid = els.workoutZonesGrid;
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    // HR / Cooling Zones
+    const validHRs = samples.map((s) => (s.metrics && s.metrics.hr_bpm) || 0).filter((v) => v > 0);
+    if (validHRs.length > 0) {
+      let hrBands;
+      if (hdr.curve && hdr.curve.max_hr > hdr.curve.min_hr) {
+        const minH = hdr.curve.min_hr;
+        const maxH = hdr.curve.max_hr;
+        const step = (maxH - minH) / 3;
+        const b1 = Math.round(minH + step);
+        const b2 = Math.round(minH + step * 2);
+        hrBands = [
+          { label: `Z1 · Below Entry (<${minH} bpm)`, test: (v) => v < minH, color: '#64748b', count: 0 },
+          { label: `Z2 · Low Cooling (${minH}–${b1 - 1} bpm)`, test: (v) => v >= minH && v < b1, color: '#38bdf8', count: 0 },
+          { label: `Z3 · Mid Cooling (${b1}–${b2 - 1} bpm)`, test: (v) => v >= b1 && v < b2, color: '#34d399', count: 0 },
+          { label: `Z4 · High Cooling (${b2}–${maxH - 1} bpm)`, test: (v) => v >= b2 && v < maxH, color: '#f59e0b', count: 0 },
+          { label: `Z5 · Max Cooling (≥${maxH} bpm)`, test: (v) => v >= maxH, color: '#ef4444', count: 0 },
+        ];
+      } else {
+        hrBands = [
+          { label: 'Z1 · Easy (<115 bpm)', test: (v) => v < 115, color: '#64748b', count: 0 },
+          { label: 'Z2 · Endurance (115–134 bpm)', test: (v) => v >= 115 && v < 135, color: '#38bdf8', count: 0 },
+          { label: 'Z3 · Tempo (135–154 bpm)', test: (v) => v >= 135 && v < 155, color: '#34d399', count: 0 },
+          { label: 'Z4 · Threshold (155–174 bpm)', test: (v) => v >= 155 && v < 175, color: '#f59e0b', count: 0 },
+          { label: 'Z5 · Peak (≥175 bpm)', test: (v) => v >= 175, color: '#ef4444', count: 0 },
+        ];
+      }
+      for (const hr of validHRs) {
+        const b = hrBands.find((z) => z.test(hr));
+        if (b) b.count++;
+      }
+      grid.appendChild(buildZoneCard('Heart Rate & Cooling Zones', hrBands, validHRs.length));
+    }
+
+    // Power Zones
+    const hasPower = samples.some((s) => (s.metrics && s.metrics.power_w) > 0);
+    if (hasPower) {
+      const pBands = [
+        { label: 'Z1 · Recovery (<100 W)', test: (v) => v < 100, color: '#64748b', count: 0 },
+        { label: 'Z2 · Endurance (100–149 W)', test: (v) => v >= 100 && v < 150, color: '#38bdf8', count: 0 },
+        { label: 'Z3 · Tempo (150–199 W)', test: (v) => v >= 150 && v < 200, color: '#34d399', count: 0 },
+        { label: 'Z4 · Threshold (200–259 W)', test: (v) => v >= 200 && v < 260, color: '#f59e0b', count: 0 },
+        { label: 'Z5 · VO2 / Sprint (≥260 W)', test: (v) => v >= 260, color: '#a855f7', count: 0 },
+      ];
+      for (const s of samples) {
+        const p = (s.metrics && s.metrics.power_w) || 0;
+        const b = pBands.find((z) => z.test(p));
+        if (b) b.count++;
+      }
+      grid.appendChild(buildZoneCard('Power Distribution', pBands, samples.length));
+    }
+  }
+
+  if (els.workoutSmoothGroup) {
+    els.workoutSmoothGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-smooth]');
+      if (btn) setWorkoutSmoothing(Number(btn.dataset.smooth));
+    });
+  }
+  if (els.workoutResetZoomBtn) {
+    els.workoutResetZoomBtn.addEventListener('click', () => {
+      workoutZoomRange = null;
+      renderWorkoutChartsAndZones();
+    });
+  }
+
+  async function loadWorkoutECGSummary(workoutId) {
+    currentECGSummary = null;
+    if (!els.workoutEcgSection) return;
+    els.workoutEcgSection.hidden = true;
+    try {
+      const res = await fetch(`/api/workouts/${encodeURIComponent(workoutId)}/ecg/summary`);
+      if (!res.ok) return;
+      const sum = await res.json();
+      if (!sum.has_ecg || selectedWorkoutId !== workoutId) return;
+      currentECGSummary = sum;
+      renderWorkoutECGSummary(workoutId, sum);
+    } catch {
+      // Ignore ECG summary errors for workouts without ECG
+    }
+  }
+
+  function renderWorkoutECGSummary(workoutId, sum) {
+    els.workoutEcgSection.hidden = false;
+    const items = [
+      ['Detected Beats', sum.beat_count ? sum.beat_count.toLocaleString() : '—'],
+      ['Median R-R', sum.median_rr_ms ? `${Math.round(sum.median_rr_ms)} ms` : '—'],
+      ['RMSSD (HRV)', sum.rmssd_ms ? `${sum.rmssd_ms.toFixed(1)} ms` : '—'],
+      ['SDNN', sum.sdnn_ms ? `${sum.sdnn_ms.toFixed(1)} ms` : '—'],
+      ['pNN50', sum.pnn50_pct ? `${sum.pnn50_pct.toFixed(1)}%` : '—'],
+      ['Irregular Beats', String((sum.irregular_beats || []).length)],
     ];
-    if (validPowers.length) legendItems.push({ label: `Power (0–${maxPower}W)`, color: 'var(--warn)' });
-    if (validCadences.length) legendItems.push({ label: `Cadence (0–${maxCadence}rpm)`, color: 'var(--ok)' });
-    const legend = legendItems.map((it, idx) => {
-      const lx = pad.l + idx * 125;
-      return `<rect x="${lx}" y="3" width="10" height="3" rx="1.5" fill="${it.color}" />
-              <text x="${lx + 14}" y="8" fill="var(--muted)" font-size="10">${it.label}</text>`;
-    }).join('');
+    els.workoutEcgStats.innerHTML = '';
+    for (const [label, val] of items) {
+      const box = document.createElement('div');
+      box.className = 'workout-stat';
+      box.innerHTML = `<div class="workout-stat-label">${label}</div><div class="workout-stat-val">${val}</div>`;
+      els.workoutEcgStats.appendChild(box);
+    }
 
-    svg.innerHTML = `${grid}
-      ${legend}
-      <path d="${fanPath}" fill="none" stroke="var(--brand)" stroke-width="2" opacity="0.85" stroke-linejoin="round" />
-      ${powerPaths}
-      ${cadencePaths}
-      ${hrPaths}
-      <text x="${pad.l}" y="${H - 6}" fill="var(--muted)" font-size="11">0:00</text>
-      <text x="${W - pad.r}" y="${H - 6}" text-anchor="end" fill="var(--muted)" font-size="11">${formatDuration(maxElapsed)}</text>`;
+    const bookmarks = [];
+    if (sum.peak_hr_bpm > 0) {
+      bookmarks.push({
+        label: `Peak HR · ${formatDuration(sum.peak_hr_s)} (${Math.round(sum.peak_hr_bpm)} bpm)`,
+        start: Math.max(0, sum.peak_hr_s - 5),
+        warn: false,
+      });
+    }
+    if (sum.peak_power_w > 0) {
+      bookmarks.push({
+        label: `Peak Power · ${formatDuration(sum.peak_power_s)} (${Math.round(sum.peak_power_w)} W)`,
+        start: Math.max(0, sum.peak_power_s - 5),
+        warn: false,
+      });
+    }
+    if (sum.duration_s > 15) {
+      bookmarks.push({
+        label: `Cooldown · ${formatDuration(Math.max(0, sum.duration_s - 10))}`,
+        start: Math.max(0, sum.duration_s - 10),
+        warn: false,
+      });
+    }
+    for (const ib of (sum.irregular_beats || []).slice(0, 8)) {
+      const tag = ib.kind === 'premature_with_pause' ? 'Premature+Pause' : 'R-R Outlier';
+      bookmarks.push({
+        label: `${tag} · ${formatDuration(ib.elapsed_s)} (${Math.round(ib.rr_ms)} vs ${Math.round(ib.local_median_ms)} ms)`,
+        start: Math.max(0, ib.elapsed_s - 5),
+        warn: true,
+      });
+    }
+
+    els.workoutEcgBookmarks.innerHTML = '';
+    bookmarks.forEach((bm, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ecg-chip${bm.warn ? ' ecg-chip-warn' : ''}`;
+      btn.setAttribute('aria-pressed', String(idx === 0));
+      btn.textContent = bm.label;
+      btn.addEventListener('click', () => {
+        for (const child of els.workoutEcgBookmarks.children) {
+          child.setAttribute('aria-pressed', 'false');
+        }
+        btn.setAttribute('aria-pressed', 'true');
+        loadWorkoutECGStrip(workoutId, bm.start);
+      });
+      els.workoutEcgBookmarks.appendChild(btn);
+    });
+
+    const initialStart = bookmarks.length > 0 ? bookmarks[0].start : 0;
+    loadWorkoutECGStrip(workoutId, initialStart);
+  }
+
+  async function loadWorkoutECGStrip(workoutId, startSec) {
+    try {
+      const res = await fetch(`/api/workouts/${encodeURIComponent(workoutId)}/ecg/strip?start_s=${encodeURIComponent(startSec.toFixed(1))}&duration_s=10`);
+      if (!res.ok) return;
+      const strip = await res.json();
+      if (selectedWorkoutId !== workoutId) return;
+      currentECGStripStart = strip.start_s || 0;
+      drawWorkoutECGStrip(strip);
+    } catch {
+      // Ignore strip load errors
+    }
+  }
+
+  function drawWorkoutECGStrip(strip) {
+    const canvas = els.workoutEcgCanvas;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const vals = strip.values || [];
+    const dur = Math.max(1, strip.duration_s || 10);
+    if (els.workoutEcgStripLabel) {
+      els.workoutEcgStripLabel.textContent = `${formatDuration(strip.start_s)} – ${formatDuration(strip.start_s + dur)} (${dur.toFixed(0)}s · ${strip.sample_rate_hz || 130} Hz)`;
+    }
+    if (els.workoutEcgPrevBtn) els.workoutEcgPrevBtn.disabled = strip.start_s <= 0.1;
+    if (els.workoutEcgNextBtn) els.workoutEcgNextBtn.disabled = strip.start_s + dur >= (strip.total_duration_s || 0) - 0.1;
+
+    // Subtle clinical-style grid: minor 200ms vertical, major 1s vertical
+    ctx.lineWidth = 1;
+    for (let t = 0.2; t < dur; t += 0.2) {
+      const x = (t / dur) * W;
+      const isMajor = Math.abs(t - Math.round(t)) < 0.01;
+      ctx.strokeStyle = isMajor ? 'rgba(45, 212, 191, 0.22)' : 'rgba(45, 212, 191, 0.08)';
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+    for (let y = 44; y < H; y += 44) {
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.08)';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    if (vals.length < 2) return;
+
+    let minV = Infinity, maxV = -Infinity;
+    for (let i = 0; i < vals.length; i++) {
+      if (vals[i] < minV) minV = vals[i];
+      if (vals[i] > maxV) maxV = vals[i];
+    }
+    const span = Math.max(300, maxV - minV);
+    const padV = span * 0.16;
+    const lo = minV - padV;
+    const hi = maxV + padV;
+    const yOf = (v) => H - ((v - lo) / (hi - lo)) * H;
+
+    // Waveform
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 1.8;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < vals.length; i++) {
+      const x = (i / (vals.length - 1)) * W;
+      const y = yOf(vals[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // R-peak markers & beat-to-beat annotations
+    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    for (const pk of (strip.peaks || [])) {
+      const x = (pk.offset_s / dur) * W;
+      const y = yOf(vals[pk.sample_idx] || 0);
+      const color = pk.irregular ? '#f85149' : '#38bdf8';
+
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, pk.irregular ? 4.5 : 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (pk.rr_ms > 0) {
+        const label = pk.irregular ? `${Math.round(pk.rr_ms)}ms!` : `${Math.round(pk.instant_bpm)}`;
+        ctx.fillStyle = color;
+        ctx.fillText(label, Math.max(18, Math.min(W - 18, x)), 14);
+      }
+    }
+  }
+
+  if (els.workoutEcgPrevBtn) {
+    els.workoutEcgPrevBtn.addEventListener('click', () => {
+      if (selectedWorkoutId) loadWorkoutECGStrip(selectedWorkoutId, Math.max(0, currentECGStripStart - 10));
+    });
+  }
+  if (els.workoutEcgNextBtn) {
+    els.workoutEcgNextBtn.addEventListener('click', () => {
+      if (selectedWorkoutId) loadWorkoutECGStrip(selectedWorkoutId, currentECGStripStart + 10);
+    });
   }
 
   els.tabLiveBtn.addEventListener('click', () => switchTab('live'));

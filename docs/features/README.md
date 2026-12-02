@@ -25,3 +25,5 @@ Use [`_template.md`](_template.md) when adding a new feature (`NNN-short-name.md
 | 013 | WebUI End-to-End Tests & CI PR Reporting | Implemented | [009-webui-e2e-tests.md](009-webui-e2e-tests.md) |
 | 014 | Polar H10 EKG Streaming & Session Recording | Implemented | [014-polar-h10-ekg.md](014-polar-h10-ekg.md) |
 | 015 | ANT+ Smart Trainer (Power & Cadence) | Implemented | [015-ant-plus-trainer.md](015-ant-plus-trainer.md) |
+| 016 | Strava/Garmin-Style Workout Analysis & Visualization | Implemented | [016-workout-visualization.md](016-workout-visualization.md) |
+| 017 | Workout ECG Analysis & Rhythm Strip Viewer | Implemented | [017-workout-ecg-analysis.md](017-workout-ecg-analysis.md) |
