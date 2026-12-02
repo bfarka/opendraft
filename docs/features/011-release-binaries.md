@@ -2,7 +2,7 @@
 
 - **Status:** Implemented
 - **Created:** 2026-12-01
-- **Updated:** 2026-12-01
+- **Updated:** 2026-12-02
 
 ## Problem
 
@@ -20,8 +20,8 @@ As a Linux user, I want each GitHub Release to include ready-to-download `amd64`
 
 ## Design & Architecture
 
-- Extended `.github/workflows/release-please.yml` to also react to `release.published`.
-- Added a matrix build job for `GOOS=linux` and `GOARCH in [amd64, arm64]`, with `CGO_ENABLED=0`.
+- Extended `.github/workflows/release-please.yml` to trigger `release-binaries` directly from `needs.release-please.outputs.release_created == 'true'` (since `GITHUB_TOKEN`-created releases do not trigger `on: release` workflows), as well as `release.published` and `workflow_dispatch` (for manual backfills).
+- Checked out `TAG_NAME` explicitly and added a matrix build job for `GOOS=linux` and `GOARCH in [amd64, arm64]`, with `CGO_ENABLED=0`.
 - Uploaded assets to the current release via `gh release upload`.
 - Added a cleanup job using `actions/github-script` to delete matching Linux binary assets from non-draft releases older than the latest 10.
 

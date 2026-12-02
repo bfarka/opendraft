@@ -7,6 +7,12 @@ on:
   release:
     types:
       - published
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Git tag / release to build and attach Linux binaries to (e.g. v1.8.0)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -16,14 +22,24 @@ jobs:
   release-please:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@v5
+      - id: release
+        uses: googleapis/release-please-action@v5
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
   release-binaries:
-    if: github.event_name == 'release'
+    needs: release-please
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && needs.release-please.outputs.release_created == 'true') ||
+        github.event_name == 'release' ||
+        (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+      ) }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -31,8 +47,12 @@ jobs:
         arch:
           - amd64
           - arm64
+    env:
+      TAG_NAME: ${{ needs.release-please.outputs.tag_name || github.event.release.tag_name || inputs.tag_name }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG_NAME }}
 
       - uses: actions/setup-go@v7
         with:
@@ -43,23 +63,22 @@ jobs:
           CGO_ENABLED: "0"
           GOARCH: ${{ matrix.arch }}
           GOOS: linux
-          VERSION: ${{ github.event.release.tag_name }}
         run: |
           mkdir -p dist
           go build \
             -trimpath \
-            -ldflags "-s -w -X github.com/bfarka/opendraft/internal/version.Version=${VERSION}" \
+            -ldflags "-s -w -X github.com/bfarka/opendraft/internal/version.Version=${TAG_NAME}" \
             -o "dist/opendraft-linux-${GOARCH}" \
             ./cmd/opendraft
 
       - name: Upload binary to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "dist/opendraft-linux-${{ matrix.arch }}" --clobber
+        run: gh release upload "${TAG_NAME}" "dist/opendraft-linux-${{ matrix.arch }}" --clobber
 
   cleanup-release-assets:
-    if: github.event_name == 'release'
     needs: release-binaries
+    if: ${{ !cancelled() && needs.release-binaries.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Keep binaries only on latest 10 releases
