@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/bfarka/opendraft/compare/v1.13.1...v1.14.0) (2026-12-02)
+
+
+### Features
+
+* **web:** Strava/Garmin-style workout charts, training state, and 130Hz ECG analysis ([e39baea](https://github.com/bfarka/opendraft/commit/e39baea37a17fa3f8f144995d63e9c7ae6ff415d))
+
 ## [1.13.1](https://github.com/bfarka/opendraft/compare/v1.13.0...v1.13.1) (2026-12-02)
 
 
