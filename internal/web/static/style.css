@@ -770,13 +770,172 @@ dialog::backdrop {
 .workout-stat-val {
   font-size: 1.15rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-.workout-chart-legend {
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.workout-analysis-toolbar {
   display: flex;
-  gap: 1.25rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.65rem;
+}
+
+.workout-toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.segmented-sm .seg-btn {
+  padding: 0.28rem 0.62rem;
+  font-size: 0.8rem;
+  min-block-size: 28px;
+}
+
+.workout-scrub-readout {
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.workout-selection-bar {
+  padding: 0.45rem 0.75rem;
+  margin-bottom: 0.65rem;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--border));
+  background: color-mix(in srgb, var(--brand) 10%, var(--surface));
+  font-size: 0.83rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.workout-charts-figure {
+  margin: 0;
+}
+
+.workout-charts-container {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  user-select: none;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.workout-track {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.45rem 0.5rem 0.2rem;
+  background: var(--bg);
+}
+
+.workout-track-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0 0.35rem;
+  margin-bottom: 0.15rem;
+}
+
+.workout-track-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   font-size: 0.82rem;
-  margin-bottom: 0.35rem;
+  font-weight: 650;
+}
+
+.workout-track-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.legend-dash {
+  display: inline-block;
+  width: 12px;
+  border-top: 2px dashed;
+}
+
+.workout-track-summary {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.workout-track-svg,
+.workout-axis-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.workout-zones-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.9rem;
+  margin-top: 1rem;
+}
+
+.workout-zone-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+  background: var(--bg);
+}
+
+.workout-zone-title {
+  margin: 0 0 0.65rem;
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.workout-zone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.workout-zone-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  margin-bottom: 0.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.workout-zone-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.workout-zone-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 200ms ease-out;
 }
 
 .legend-dot {
@@ -784,19 +943,109 @@ dialog::backdrop {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  margin-right: 0.3rem;
 }
 
-.legend-hr {
-  background: var(--err);
+.workout-ecg-section {
+  margin-top: 1.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--border);
 }
 
-.legend-fan {
-  background: var(--brand);
+.workout-ecg-head h3 {
+  margin: 0 0 0.2rem;
+  font-size: 0.95rem;
+  font-weight: 650;
 }
 
-.chart-svg-tall {
-  min-height: 220px;
+.workout-ecg-note {
+  margin: 0 0 0.8rem;
+  font-size: 0.78rem;
+}
+
+.workout-ecg-bookmarks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.75rem;
+}
+
+.ecg-chip {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.28rem 0.68rem;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ecg-chip:hover {
+  border-color: var(--brand);
+}
+
+.ecg-chip[aria-pressed="true"] {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 14%, var(--surface));
+  font-weight: 600;
+}
+
+.ecg-chip-warn {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+}
+
+.workout-ecg-strip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.workout-ecg-nav {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.workout-ecg-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.workout-ecg-hint {
+  margin: 0.4rem 0 0;
+  font-size: 0.76rem;
+}
+
+.training-ef-trend {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.55rem 0.75rem;
+  background: var(--bg);
+}
+
+.training-ef-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  margin-bottom: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-ef-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 72px;
 }
 
 .btn-ghost-danger {

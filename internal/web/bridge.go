@@ -12,6 +12,7 @@ import (
 	"github.com/bfarka/opendraft/internal/config"
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/logging"
 	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
 	"github.com/bfarka/opendraft/internal/workout"
@@ -485,6 +486,9 @@ func (b *Bridge) Snapshot() State {
 		s.History = make([]int, len(raw))
 		for i, v := range raw {
 			s.History[i] = int(v)
+		}
+		if !s.HRConnected && s.LastHRAt != nil && strings.HasPrefix(s.StatusMsg, "Connected HR:") {
+			s.StatusMsg = "HR signal lost; waiting..."
 		}
 	}
 	if s.History == nil {
@@ -1014,8 +1018,10 @@ func (b *Bridge) ConnectTrainer(id string) (State, error) {
 	ch, err := ts.Connect(connCtx, dev.ID)
 	if err != nil {
 		cancel()
+		logging.Error("trainer connect failed", "device_id", dev.ID, "err", err)
 		return State{}, fmt.Errorf("connect trainer %s: %w", dev.ID, err)
 	}
+	logging.Info("trainer connected", "device_id", dev.ID, "name", dev.Name)
 
 	b.mu.Lock()
 	b.trainerStreamCancel = cancel
@@ -1103,8 +1109,10 @@ func (b *Bridge) ConnectHR(id string) (State, error) {
 	ch, err := hrSource.Connect(connCtx, dev.ID)
 	if err != nil {
 		cancel()
+		logging.Error("HR connect failed", "device_id", dev.ID, "name", dev.Name, "err", err)
 		return State{}, fmt.Errorf("connect HR %s: %w", dev.ID, err)
 	}
+	logging.Info("HR connected", "device_id", dev.ID, "name", dev.Name)
 
 	b.mu.Lock()
 	b.hrStreamCancel = cancel
@@ -1183,6 +1191,7 @@ func (b *Bridge) StartHRAutoConnect(dev domain.HRDevice) {
 	}
 	b.Notify()
 
+	logging.Info("starting HR auto-connect", "device_id", dev.ID, "name", dev.Name)
 	go b.reconnectHRLoop(connCtx, gen, dev)
 }
 
@@ -1192,14 +1201,15 @@ func (b *Bridge) ReconnectHR() (State, error) {
 	var dev domain.HRDevice
 	if b.hrDev != nil {
 		dev = *b.hrDev
-	} else if b.cfg.BLEDeviceID != "" {
-		dev = domain.HRDevice{ID: b.cfg.BLEDeviceID, Name: b.cfg.BLEDeviceName}
+	} else if savedID := b.cfg.SavedHRDeviceID(); savedID != "" {
+		dev = domain.HRDevice{ID: savedID, Name: b.cfg.SavedHRDeviceName()}
 	}
 	b.mu.RUnlock()
 
 	if dev.ID == "" {
 		return b.Snapshot(), fmt.Errorf("no HR device selected")
 	}
+	logging.Info("manual HR reconnect requested", "device_id", dev.ID, "name", dev.Name)
 	return b.ConnectHR(dev.ID)
 }
 
@@ -1242,6 +1252,7 @@ func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRD
 				}
 				b.statusMsg = fmt.Sprintf("HR disconnected (%s); reconnecting...", dev.Name)
 				b.mu.Unlock()
+				logging.Warn("HR stream disconnected; starting reconnect loop", "device_id", dev.ID, "name", dev.Name)
 				b.Notify()
 				b.reconnectHRLoop(connCtx, gen, dev)
 				return
@@ -1296,6 +1307,7 @@ func (b *Bridge) reconnectHRLoop(connCtx context.Context, gen uint64, dev domain
 			return
 		}
 
+		logging.Info("HR reconnect attempt", "device_id", dev.ID, "name", dev.Name)
 		ch, err := hrSource.Connect(connCtx, dev.ID)
 		if err == nil {
 			b.mu.Lock()
@@ -1306,6 +1318,7 @@ func (b *Bridge) reconnectHRLoop(connCtx context.Context, gen uint64, dev domain
 			b.errMsg = ""
 			b.statusMsg = fmt.Sprintf("Connected HR: %s", dev.Name)
 			b.mu.Unlock()
+			logging.Info("HR reconnected", "device_id", dev.ID, "name", dev.Name)
 			b.Notify()
 			b.runHRStream(connCtx, gen, dev, ch)
 			return
@@ -1319,6 +1332,7 @@ func (b *Bridge) reconnectHRLoop(connCtx context.Context, gen uint64, dev domain
 		b.statusMsg = fmt.Sprintf("Reconnecting HR (%s) in %s...", dev.Name, backoff)
 		b.errMsg = fmt.Sprintf("HR connect: %v", err)
 		b.mu.Unlock()
+		logging.Warn("HR reconnect failed", "device_id", dev.ID, "name", dev.Name, "retry_in", backoff.String(), "err", err)
 		b.Notify()
 
 		timer := time.NewTimer(backoff)
@@ -1397,10 +1411,12 @@ func (b *Bridge) SelectFan(id string) (State, error) {
 	}
 	if leadingEdgeErr != nil {
 		b.errMsg = fmt.Sprintf("Leading-edge mode warning: %v", leadingEdgeErr)
+		logging.Warn("shelly leading-edge config warning", "device", name, "err", leadingEdgeErr)
 	} else {
 		b.errMsg = ""
 	}
 	b.statusMsg = fmt.Sprintf("Selected Shelly: %s", name)
+	logging.Info("shelly fan selected", "device_id", dev.ID, "name", name, "host", b.cfg.FanHost)
 	cfg := b.cfg
 	cfgPath := b.cfgPath
 	loop := b.loop

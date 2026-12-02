@@ -1,8 +1,10 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -109,5 +111,83 @@ func TestSavedHRDeviceFallback(t *testing.T) {
 				t.Errorf("HasSavedDevices() = %v, want %v", got, tc.wantSave)
 			}
 		})
+	}
+}
+
+func TestSavedFanDeviceAndPaths(t *testing.T) {
+	tests := []struct {
+		name     string
+		cfg      Config
+		wantIP   string
+		wantPort int
+		wantName string
+	}{
+		{
+			name:     "host with explicit port",
+			cfg:      Config{FanDeviceID: "fan-1", FanDeviceName: "My Fan", FanHost: "192.168.1.10:8080", FanModel: "shelly"},
+			wantIP:   "192.168.1.10",
+			wantPort: 8080,
+			wantName: "My Fan",
+		},
+		{
+			name:     "bare host falls back to port 80 and ID as name",
+			cfg:      Config{FanDeviceID: "fan-2", FanHost: "192.168.1.11"},
+			wantIP:   "192.168.1.11",
+			wantPort: 80,
+			wantName: "fan-2",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dev := tc.cfg.SavedFanDevice()
+			if dev.IP != tc.wantIP || dev.Port != tc.wantPort || dev.Name != tc.wantName {
+				t.Fatalf("SavedFanDevice() = %+v, want ip=%q port=%d name=%q", dev, tc.wantIP, tc.wantPort, tc.wantName)
+			}
+		})
+	}
+
+	p, err := DefaultPath()
+	if err != nil || !strings.HasSuffix(p, filepath.Join(".config", "opendraft", "config.json")) {
+		t.Fatalf("DefaultPath() = %q, err=%v", p, err)
+	}
+
+	customDir := filepath.Join(t.TempDir(), "workouts")
+	if got, err := ResolveWorkoutsDir(Config{WorkoutsDir: customDir}); err != nil || got != customDir {
+		t.Fatalf("ResolveWorkoutsDir(custom) = %q, %v", got, err)
+	}
+
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	if got, err := ResolveWorkoutsDir(Config{}); err != nil || got != filepath.Join(xdg, "opendraft", "workouts") {
+		t.Fatalf("ResolveWorkoutsDir(XDG) = %q, %v", got, err)
+	}
+
+	t.Setenv("XDG_DATA_HOME", "")
+	if got, err := DefaultWorkoutsDir(); err != nil || !strings.HasSuffix(got, filepath.Join(".local", "share", "opendraft", "workouts")) {
+		t.Fatalf("DefaultWorkoutsDir() = %q, %v", got, err)
+	}
+}
+
+func TestLoadNormalizationAndErrors(t *testing.T) {
+	dir := t.TempDir()
+	badJSON := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badJSON, []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(badJSON); err == nil {
+		t.Fatalf("expected error on invalid JSON")
+	}
+
+	zeroFields := filepath.Join(dir, "zeros.json")
+	if err := os.WriteFile(zeroFields, []byte(`{"window_seconds":0,"percentile":150,"otel_interval_seconds":-1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(zeroFields)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	def := Default()
+	if cfg.WindowSeconds != def.WindowSeconds || cfg.Percentile != def.Percentile || cfg.OTELIntervalSeconds != def.OTELIntervalSeconds {
+		t.Fatalf("expected normalized defaults, got %+v", cfg)
 	}
 }

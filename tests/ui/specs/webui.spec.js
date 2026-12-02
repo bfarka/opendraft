@@ -186,4 +186,172 @@ test.describe('opendraft WebUI', () => {
       expect(overflow, `horizontal overflow at ${viewport.width}x${viewport.height}`).toBe(false);
     }
   });
+
+  test('renders stacked Strava/Garmin-style workout charts, KPIs, smoothing, and zones', async ({ page }) => {
+    const samples = Array.from({ length: 120 }, (_, i) => ({
+      type: 'sample',
+      ts: new Date(Date.UTC(2026, 11, 2, 17, 41, 54 + i)).toISOString(),
+      elapsed_s: i,
+      mode: 'AUTO',
+      hr_connected: true,
+      metrics: {
+        hr_bpm: 115 + Math.round(20 * Math.sin(i / 20)),
+        effective_bpm: 120 + Math.round(15 * Math.sin(i / 20)),
+        power_w: 140 + Math.round(60 * Math.sin(i / 15)),
+        cadence_rpm: 82 + Math.round(10 * Math.cos(i / 18)),
+        fan_applied_pct: 20 + Math.round(30 * Math.max(0, Math.sin(i / 20))),
+        fan_target_pct: 20 + Math.round(30 * Math.max(0, Math.sin(i / 20))),
+      },
+    }));
+
+    const workoutId = '2026-12-02T17-41-54Z_mock01';
+    await page.route('**/api/workouts', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          workouts: [{
+            id: workoutId,
+            started_at: '2026-12-02T17:41:54Z',
+            ended_at: '2026-12-02T17:43:53Z',
+            duration_s: 119,
+            sample_count: samples.length,
+            hr_device: { id: 'ble:1', name: 'Polar H10', battery_pct: 70 },
+            fan_device: { id: 'shelly-1', name: 'Shelly Fan' },
+            stats: {
+              hr_bpm: { min: 95, max: 135, avg: 118, count: 120 },
+              power_w: { min: 80, max: 200, avg: 142, count: 120 },
+              cadence_rpm: { min: 72, max: 92, avg: 82, count: 120 },
+              fan_applied_pct: { min: 20, max: 50, avg: 30, count: 120 },
+            },
+          }],
+        }),
+      });
+    });
+
+    await page.route(`**/api/workouts/${workoutId}`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          header: {
+            type: 'header',
+            schema_version: 1,
+            id: workoutId,
+            started_at: '2026-12-02T17:41:54Z',
+            hr_device: { id: 'ble:1', name: 'Polar H10', battery_pct: 70 },
+            fan_device: { id: 'shelly-1', name: 'Shelly Fan' },
+            curve: { min_hr: 120, max_hr: 155, min_speed: 15, max_speed: 100, window_seconds: 120, percentile: 80 },
+          },
+          summary: {
+            type: 'summary',
+            ended_at: '2026-12-02T17:43:53Z',
+            duration_s: 119,
+            sample_count: samples.length,
+            stats: {
+              hr_bpm: { min: 95, max: 135, avg: 118, count: 120 },
+              power_w: { min: 80, max: 200, avg: 142, count: 120 },
+              cadence_rpm: { min: 72, max: 92, avg: 82, count: 120 },
+              fan_applied_pct: { min: 20, max: 50, avg: 30, count: 120 },
+            },
+          },
+          samples,
+        }),
+      });
+    });
+
+    await page.route(`**/api/workouts/${workoutId}/ecg/summary`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          has_ecg: true,
+          sample_rate_hz: 130,
+          total_samples: 15600,
+          duration_s: 120,
+          beat_count: 236,
+          median_rr_ms: 508,
+          rmssd_ms: 24.5,
+          sdnn_ms: 38.2,
+          pnn50_pct: 8.4,
+          peak_hr_s: 31,
+          peak_hr_bpm: 135,
+          peak_power_s: 24,
+          peak_power_w: 200,
+          irregular_beats: [{
+            elapsed_s: 62.4,
+            rr_ms: 315,
+            local_median_ms: 510,
+            next_rr_ms: 690,
+            ratio: 0.618,
+            kind: 'premature_with_pause',
+          }],
+          hrv_timeline: [],
+        }),
+      });
+    });
+
+    await page.route(`**/api/workouts/${workoutId}/ecg/strip*`, async (route) => {
+      const vals = Array.from({ length: 1300 }, (_, i) => (i % 65 === 30 ? 750 : Math.sin(i / 5) * 40));
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          start_s: 26,
+          duration_s: 10,
+          total_duration_s: 120,
+          sample_rate_hz: 130,
+          values: vals,
+          peaks: [
+            { offset_s: 1.0, sample_idx: 130, rr_ms: 508, instant_bpm: 118, irregular: false },
+            { offset_s: 1.32, sample_idx: 171, rr_ms: 315, instant_bpm: 190, irregular: true },
+          ],
+        }),
+      });
+    });
+
+    await page.locator('#tab-workouts-btn').click();
+    await expect(page.locator('#workout-detail-card')).toBeVisible();
+
+    // 4 stacked tracks: Power, Heart Rate, Cadence, Fan Speed
+    await expect(page.locator('#workout-charts-container .workout-track')).toHaveCount(4);
+    await expect(page.locator('#workout-charts-container .workout-axis-svg')).toHaveCount(1);
+
+    // Enhanced KPIs including Norm Power, Total Work, Efficiency, Torque, HRR
+    await expect(page.locator('#training-trends-card')).toBeVisible();
+    await expect(page.locator('#workout-stats-grid')).toContainText('Norm Power');
+    await expect(page.locator('#workout-stats-grid')).toContainText('Total Work');
+    await expect(page.locator('#workout-stats-grid')).toContainText('Efficiency (EF)');
+    await expect(page.locator('#workout-stats-grid')).toContainText('Avg Torque');
+    await expect(page.locator('#workout-stats-grid')).toContainText('HRR (60s)');
+
+    // Zone distribution cards: HR & Cooling Zones + Power Distribution
+    await expect(page.locator('#workout-zones-grid .workout-zone-card')).toHaveCount(2);
+
+    // ECG Analysis & Rhythm Strip section
+    await expect(page.locator('#workout-ecg-section')).toBeVisible();
+    await expect(page.locator('#workout-ecg-stats')).toContainText('RMSSD (HRV)');
+    await expect(page.locator('#workout-ecg-bookmarks .ecg-chip')).toHaveCount(4);
+    await page.locator('#workout-ecg-bookmarks .ecg-chip-warn').first().click();
+    await expect(page.locator('#workout-ecg-strip-label')).toContainText('10s · 130 Hz');
+
+    // Smoothing toggle
+    const btn30 = page.locator('#workout-smooth-group button[data-smooth="30"]');
+    await btn30.click();
+    await expect(btn30).toHaveAttribute('aria-pressed', 'true');
+
+    // Scrubbing updates live readout
+    const firstSvg = page.locator('#workout-charts-container .workout-track-svg').first();
+    const box = await firstSvg.boundingBox();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await expect(page.locator('#workout-scrub-readout')).toContainText('W');
+    await expect(page.locator('#workout-scrub-readout')).toContainText('bpm');
+
+    // Mobile viewport has no horizontal overflow on Workouts tab
+    await page.setViewportSize({ width: 390, height: 844 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(overflow).toBe(false);
+  });
 });
