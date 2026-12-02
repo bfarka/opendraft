@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,7 +18,9 @@ import (
 	"github.com/bfarka/opendraft/internal/config"
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
+	"github.com/bfarka/opendraft/internal/workout"
 )
 
 type stubFan struct {
@@ -202,13 +205,13 @@ func TestSSEStreamReceivesUpdates(t *testing.T) {
 	defer cancel()
 
 	pr, pw := io.Pipe()
-	defer pr.Close()
+	defer func() { _ = pr.Close() }()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
 	w := &pipeResponseWriter{header: make(http.Header), pw: pw}
 
 	go func() {
-		defer pw.Close()
+		defer func() { _ = pw.Close() }()
 		h.ServeHTTP(w, req)
 	}()
 
@@ -412,6 +415,138 @@ func TestWebUIDiscoveryAndSelection(t *testing.T) {
 	}
 }
 
+func TestTelemetryToggleAPI(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	otlpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer otlpSrv.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Default()
+	cfg.OTELEndpoint = otlpSrv.URL
+	cfg.OTELToken = "dt0c01.test"
+
+	bridge := NewBridge(ctx, nil, cfgPath, cfg)
+	telMgr := telemetry.NewManager(telemetry.Config{
+		Endpoint:        cfg.OTELEndpoint,
+		Token:           cfg.OTELToken,
+		IntervalSeconds: 1,
+	}, nil)
+	bridge.SetTelemetry(telMgr)
+	h := NewHandler(bridge)
+
+	// Enable on demand
+	req := httptest.NewRequest(http.MethodPost, "/api/telemetry", strings.NewReader(`{"enabled":true}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/telemetry enable status = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	var st State
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if !st.Telemetry.Enabled {
+		t.Fatalf("expected telemetry enabled=true")
+	}
+
+	// Disable on demand
+	req = httptest.NewRequest(http.MethodPost, "/api/telemetry", strings.NewReader(`{"enabled":false}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/telemetry disable status = %d, want 200", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if st.Telemetry.Enabled {
+		t.Fatalf("expected telemetry enabled=false")
+	}
+}
+
+type reconnectStubHRSource struct {
+	mu       sync.Mutex
+	connects int
+	firstCh  chan domain.HRReading
+}
+
+func (s *reconnectStubHRSource) Scan(_ context.Context) (<-chan domain.HRDevice, error) {
+	ch := make(chan domain.HRDevice)
+	close(ch)
+	return ch, nil
+}
+
+func (s *reconnectStubHRSource) Connect(ctx context.Context, _ string) (<-chan domain.HRReading, error) {
+	s.mu.Lock()
+	s.connects++
+	attempt := s.connects
+	s.mu.Unlock()
+
+	ch := make(chan domain.HRReading, 2)
+	if attempt == 1 {
+		s.mu.Lock()
+		s.firstCh = ch
+		s.mu.Unlock()
+		ch <- domain.HRReading{BPM: 120, Timestamp: time.Now()}
+		return ch, nil
+	}
+	ch <- domain.HRReading{BPM: 155, Timestamp: time.Now()}
+	go func() {
+		<-ctx.Done()
+		close(ch)
+	}()
+	return ch, nil
+}
+
+func (s *reconnectStubHRSource) Close() error { return nil }
+
+func TestHRAutoReconnectOnStreamDrop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Default()
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(ctx, loop, cfgPath, cfg)
+	hrSrc := &reconnectStubHRSource{}
+	bridge.SetHardware(hrSrc, nil, nil)
+
+	if _, err := bridge.ConnectHR("hr-1"); err != nil {
+		t.Fatalf("initial ConnectHR failed: %v", err)
+	}
+
+	// Simulate BLE drop by closing the first stream channel.
+	hrSrc.mu.Lock()
+	first := hrSrc.firstCh
+	hrSrc.mu.Unlock()
+	close(first)
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if bridge.Snapshot().BPM == 155 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := bridge.Snapshot().BPM; got != 155 {
+		t.Fatalf("expected BPM=155 after auto-reconnect, got %d", got)
+	}
+
+	// Manual reconnect endpoint should also succeed.
+	h := NewHandler(bridge)
+	req := httptest.NewRequest(http.MethodPost, "/api/hr/reconnect", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/hr/reconnect status = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+}
+
 type leadingEdgeStubFan struct {
 	stubFan
 	calls int
@@ -456,5 +591,97 @@ func TestSelectFanConfiguresLeadingEdge(t *testing.T) {
 	}
 	if !strings.Contains(st.ErrMsg, "Leading-edge mode warning") {
 		t.Fatalf("expected leading-edge warning in state error, got %q", st.ErrMsg)
+	}
+}
+
+func TestWorkoutsEndpoints(t *testing.T) {
+	dir := t.TempDir()
+	store := workout.NewStore(dir)
+	rec := workout.NewRecorder(store)
+
+	id := "2026-12-02T12-00-00Z_abc123"
+	content := strings.Join([]string{
+		`{"type":"header","schema_version":1,"id":"` + id + `","started_at":"2026-12-02T12:00:00Z"}`,
+		`{"type":"sample","ts":"2026-12-02T12:00:00Z","elapsed_s":0,"mode":"AUTO","hr_connected":true,"metrics":{"hr_bpm":135,"effective_bpm":135,"fan_target_pct":45,"fan_applied_pct":45}}`,
+		`{"type":"summary","ended_at":"2026-12-02T12:00:30Z","duration_s":30,"sample_count":1,"stats":{"hr_bpm":{"min":135,"max":135,"avg":135,"count":1}}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(content), 0o644); err != nil {
+		t.Fatalf("write workout fixture: %v", err)
+	}
+
+	bridge := NewBridge(context.Background(), nil, "", config.Default())
+	bridge.SetWorkout(store, rec)
+	h := NewHandler(bridge)
+
+	// List
+	req := httptest.NewRequest(http.MethodGet, "/api/workouts", nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /api/workouts = %d, want 200", rr.Code)
+	}
+	var listResp struct {
+		Workouts []workout.WorkoutOverview `json:"workouts"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(listResp.Workouts) != 1 || listResp.Workouts[0].ID != id {
+		t.Fatalf("unexpected workouts list: %+v", listResp.Workouts)
+	}
+
+	// Get detail
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id, nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /api/workouts/{id} = %d, want 200", rr.Code)
+	}
+	var detail workout.WorkoutDetail
+	if err := json.Unmarshal(rr.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("decode detail: %v", err)
+	}
+	if len(detail.Samples) != 1 {
+		t.Fatalf("expected 1 sample, got %d", len(detail.Samples))
+	}
+
+	// Export CSV
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id+"/export?format=csv", nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "hr_bpm") {
+		t.Fatalf("GET export csv failed: code=%d body=%q", rr.Code, rr.Body.String())
+	}
+
+	// Export JSONL
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id+"/export?format=jsonl", nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"type":"header"`) {
+		t.Fatalf("GET export jsonl failed: code=%d", rr.Code)
+	}
+
+	// Bad format
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id+"/export?format=fit", nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("GET export unsupported format = %d, want 400", rr.Code)
+	}
+
+	// Delete
+	req = httptest.NewRequest(http.MethodDelete, "/api/workouts/"+id, nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/workouts/{id} = %d, want 200", rr.Code)
+	}
+
+	// Missing returns 404
+	req = httptest.NewRequest(http.MethodGet, "/api/workouts/"+id, nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("GET deleted workout = %d, want 404", rr.Code)
 	}
 }

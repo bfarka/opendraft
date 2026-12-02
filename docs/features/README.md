@@ -18,3 +18,8 @@ Use [`_template.md`](_template.md) when adding a new feature (`NNN-short-name.md
 | 008 | Display Application Version in UI | Implemented | [007-ui-version.md](007-ui-version.md) |
 | 009 | Shelly Leading-Edge Mode Protection | Implemented | [009-shelly-leading-edge.md](009-shelly-leading-edge.md) |
 | 010 | ANT+ Heart Rate Source | Implemented | [010-ant-plus-hr-source.md](010-ant-plus-hr-source.md) |
+| 011 | Linux Release Binaries on GitHub Releases | Implemented | [011-release-binaries.md](011-release-binaries.md) |
+| 009 | On-Demand Dynatrace OTel Ingestion | Implemented | [009-dynatrace-otel-ingestion.md](009-dynatrace-otel-ingestion.md) |
+| 009 | CI Test Coverage, Test Results & Go Linting | Implemented | [009-ci-coverage-lint.md](009-ci-coverage-lint.md) |
+| 012 | Workout Activity & Metrics Storage | Implemented | [009-workout-activity-storage.md](009-workout-activity-storage.md) |
+| 013 | WebUI End-to-End Tests & CI PR Reporting | Implemented | [009-webui-e2e-tests.md](009-webui-e2e-tests.md) |

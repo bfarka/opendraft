@@ -112,6 +112,8 @@ func (m Model) handleDashboardClick(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.loop.Start(m.ctx)
 			}
+			m.syncWorkout()
+			m.notifyWeb()
 		} else if msg.X >= 25 && msg.X <= 48 {
 			m.view = viewDiscovery
 			m.statusMsg = "Scanning for BLE HR monitors and Shelly Dimmers..."
@@ -131,6 +133,7 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
 		m.loop.Stop(m.ctx)
+		m.syncWorkout()
 		if m.fanCtrl != nil {
 			_ = m.fanCtrl.Off(m.ctx)
 		}
@@ -150,6 +153,7 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.loop.Start(m.ctx)
 		}
+		m.syncWorkout()
 		m.notifyWeb()
 
 	case "c":
@@ -178,6 +182,38 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "0":
 		m.loop.SetManualSpeed(m.ctx, 0)
+		m.notifyWeb()
+
+	case "o":
+		if m.telemetry == nil {
+			m.errMsg = "OTel telemetry is not configured"
+			return m, nil
+		}
+		st := m.telemetry.Status()
+		var err error
+		if st.Enabled {
+			err = m.telemetry.Disable(m.ctx)
+			if err == nil {
+				m.cfg.OTELEnabled = false
+				m.saveConfig()
+				m.errMsg = ""
+				m.statusMsg = "OTel ingestion disabled"
+			}
+		} else {
+			err = m.telemetry.Enable(m.ctx)
+			if err == nil {
+				m.cfg.OTELEnabled = true
+				m.saveConfig()
+				m.errMsg = ""
+				m.statusMsg = fmt.Sprintf("OTel ingestion enabled (%s)", st.Endpoint)
+			}
+		}
+		if err != nil {
+			m.errMsg = fmt.Sprintf("OTel: %v", err)
+		}
+		if m.webBridge != nil {
+			m.webBridge.SetConfig(m.cfg)
+		}
 		m.notifyWeb()
 	}
 
@@ -225,6 +261,18 @@ func (m Model) viewDashboardScreen() string {
 	}
 	if m.webURL != "" {
 		lines = append(lines, fmt.Sprintf("WebUI      : %s", m.webURL))
+	}
+	if m.telemetry != nil {
+		telSt := m.telemetry.Status()
+		telLabel := "OFF"
+		if telSt.Enabled {
+			if telSt.LastErr != "" {
+				telLabel = errStyle.Render("ERROR (" + telSt.LastErr + ")")
+			} else {
+				telLabel = autoBadgeStyle.Render("ON") + " -> " + telSt.Endpoint
+			}
+		}
+		lines = append(lines, fmt.Sprintf("OTel       : %s", telLabel))
 	}
 
 	b.WriteString(activePaneStyle.Width(64).Render(strings.Join(lines, "\n")))
@@ -297,7 +345,7 @@ func (m Model) viewDashboardScreen() string {
 		b.WriteString(mutedStyle.Render(m.statusMsg) + "\n")
 	}
 
-	b.WriteString(mutedStyle.Render("tab/←/→: select button • space/enter: press • c: edit curve • a: AUTO/MANUAL • +/-: speed • q: quit"))
+	b.WriteString(mutedStyle.Render("tab/←/→: select button • space/enter: press • c: edit curve • a: AUTO/MANUAL • o: OTel • +/-: speed • q: quit"))
 	return b.String()
 }
 

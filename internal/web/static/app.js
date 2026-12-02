@@ -6,6 +6,7 @@
     connBadge: $('conn-badge'),
     runBadge: $('run-badge'),
     modeBadge: $('mode-badge'),
+    otelToggleBtn: $('otel-toggle-btn'),
     alertBanner: $('alert-banner'),
     toggleRunBtn: $('toggle-run-btn'),
     appliedSpeed: $('applied-speed'),
@@ -50,6 +51,7 @@
     dlgError: $('dlg-error'),
     openDevicesBtn: $('open-devices-btn'),
     cardScanBtn: $('card-scan-btn'),
+    hrReconnectBtn: $('hr-reconnect-btn'),
     devicesDialog: $('devices-dialog'),
     closeDevicesBtn: $('close-devices-btn'),
     scanDevicesBtn: $('scan-devices-btn'),
@@ -60,11 +62,28 @@
     discFanBadge: $('disc-fan-badge'),
     discHrList: $('disc-hr-list'),
     discFanList: $('disc-fan-list'),
+    tabLiveBtn: $('tab-live-btn'),
+    tabWorkoutsBtn: $('tab-workouts-btn'),
+    liveView: $('live-view'),
+    workoutsView: $('workouts-view'),
+    recBadge: $('rec-badge'),
+    refreshWorkoutsBtn: $('refresh-workouts-btn'),
+    workoutsEmpty: $('workouts-empty'),
+    workoutsList: $('workouts-list'),
+    workoutDetailCard: $('workout-detail-card'),
+    workoutDetailTitle: $('workout-detail-title'),
+    workoutDetailMeta: $('workout-detail-meta'),
+    workoutExportJsonl: $('workout-export-jsonl'),
+    workoutExportCsv: $('workout-export-csv'),
+    workoutDeleteBtn: $('workout-delete-btn'),
+    workoutStatsGrid: $('workout-stats-grid'),
+    workoutChartSvg: $('workout-chart-svg'),
   };
 
   let latestState = null;
   let sliderDragging = false;
   let curveInitialized = false;
+  let selectedWorkoutId = null;
 
   async function postJSON(url, payload) {
     const res = await fetch(url, {
@@ -95,6 +114,15 @@
       els.appVersion.textContent = st.version;
     }
 
+    if (els.recBadge) {
+      if (st.recording_workout_id) {
+        els.recBadge.hidden = false;
+        els.recBadge.textContent = `REC ${formatDuration(st.recording_elapsed_s || 0)}`;
+      } else {
+        els.recBadge.hidden = true;
+      }
+    }
+
     // Top badges
     if (st.running) {
       setBadge(els.runBadge, 'RUNNING', 'ok');
@@ -110,6 +138,19 @@
     setBadge(els.modeBadge, st.mode || 'AUTO', isManual ? 'warn' : 'brand');
     els.modeAutoBtn.setAttribute('aria-pressed', String(!isManual));
     els.modeManualBtn.setAttribute('aria-pressed', String(isManual));
+
+    if (els.otelToggleBtn) {
+      const tel = st.telemetry || {};
+      if (tel.enabled) {
+        els.otelToggleBtn.textContent = tel.last_err ? 'OTel: ERR' : 'OTel: ON';
+        els.otelToggleBtn.className = tel.last_err ? 'btn btn-danger' : 'btn btn-primary';
+        els.otelToggleBtn.title = tel.last_err ? `OTel export error: ${tel.last_err}` : `Exporting to ${tel.endpoint || 'OTLP'}`;
+      } else {
+        els.otelToggleBtn.textContent = 'OTel: OFF';
+        els.otelToggleBtn.className = 'btn btn-ghost';
+        els.otelToggleBtn.title = tel.endpoint ? `Click to enable OTel export to ${tel.endpoint}` : 'Click to enable OTel export (configure otel_endpoint)';
+      }
+    }
 
     // Fan metrics
     els.appliedSpeed.textContent = `${st.applied_speed}%`;
@@ -139,6 +180,9 @@
       els.hrDeviceName.textContent = st.hr_device.name || st.hr_device.id;
     } else {
       els.hrDeviceName.textContent = 'None selected';
+    }
+    if (els.hrReconnectBtn) {
+      els.hrReconnectBtn.hidden = !(st.hr_device && !st.hr_connected);
     }
 
     if (st.fan_device) {
@@ -574,12 +618,43 @@
   }
 
   els.openThresholdsBtn.addEventListener('click', openThresholdsDialog);
+  if (els.otelToggleBtn) {
+    els.otelToggleBtn.addEventListener('click', async () => {
+      const currentlyEnabled = Boolean(latestState && latestState.telemetry && latestState.telemetry.enabled);
+      els.otelToggleBtn.disabled = true;
+      try {
+        render(await postJSON('/api/telemetry', { enabled: !currentlyEnabled }));
+      } catch (err) {
+        if (els.alertBanner) {
+          els.alertBanner.textContent = `OTel: ${err.message}`;
+          els.alertBanner.hidden = false;
+        }
+      } finally {
+        els.otelToggleBtn.disabled = false;
+      }
+    });
+  }
   els.closeThresholdsBtn.addEventListener('click', () => els.thresholdsDialog.close());
   els.cancelThresholdsBtn.addEventListener('click', () => els.thresholdsDialog.close());
   enableLightDismissFallback(els.thresholdsDialog);
 
   els.openDevicesBtn.addEventListener('click', () => openDevicesDialog(false));
   els.cardScanBtn.addEventListener('click', () => openDevicesDialog(true));
+  if (els.hrReconnectBtn) {
+    els.hrReconnectBtn.addEventListener('click', async () => {
+      els.hrReconnectBtn.disabled = true;
+      try {
+        render(await postJSON('/api/hr/reconnect'));
+      } catch (err) {
+        if (els.alertBanner) {
+          els.alertBanner.textContent = err.message;
+          els.alertBanner.hidden = false;
+        }
+      } finally {
+        els.hrReconnectBtn.disabled = false;
+      }
+    });
+  }
   els.closeDevicesBtn.addEventListener('click', () => els.devicesDialog.close());
   els.scanDevicesBtn.addEventListener('click', startDeviceScan);
   els.stopScanBtn.addEventListener('click', async () => {
@@ -613,6 +688,252 @@
       els.dlgError.textContent = err.message;
     } finally {
       els.saveThresholdsBtn.disabled = false;
+    }
+  });
+
+  function formatDuration(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h > 0) {
+      return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function formatDateTime(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  function switchTab(tab) {
+    const isWorkouts = tab === 'workouts';
+    els.liveView.hidden = isWorkouts;
+    els.workoutsView.hidden = !isWorkouts;
+    els.tabLiveBtn.setAttribute('aria-selected', String(!isWorkouts));
+    els.tabLiveBtn.setAttribute('aria-pressed', String(!isWorkouts));
+    els.tabWorkoutsBtn.setAttribute('aria-selected', String(isWorkouts));
+    els.tabWorkoutsBtn.setAttribute('aria-pressed', String(isWorkouts));
+    if (isWorkouts) {
+      loadWorkouts();
+    }
+  }
+
+  async function loadWorkouts() {
+    try {
+      const res = await fetch('/api/workouts');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const list = data.workouts || [];
+      renderWorkoutsList(list);
+      if (list.length > 0) {
+        const target = selectedWorkoutId && list.some((w) => w.id === selectedWorkoutId)
+          ? selectedWorkoutId
+          : list[0].id;
+        await selectWorkout(target);
+      } else {
+        selectedWorkoutId = null;
+        els.workoutDetailCard.hidden = true;
+      }
+    } catch (err) {
+      els.alertBanner.hidden = false;
+      els.alertBanner.textContent = `Load workouts: ${err.message}`;
+    }
+  }
+
+  function renderWorkoutsList(list) {
+    els.workoutsList.innerHTML = '';
+    els.workoutsEmpty.hidden = list.length > 0;
+    for (const w of list) {
+      const row = document.createElement('div');
+      row.className = `workout-row${w.id === selectedWorkoutId ? ' selected' : ''}`;
+      row.tabIndex = 0;
+
+      const hrAvg = w.stats && w.stats.hr_bpm ? Math.round(w.stats.hr_bpm.avg) : 0;
+      const fanAvg = w.stats && w.stats.fan_applied_pct ? Math.round(w.stats.fan_applied_pct.avg) : 0;
+
+      const left = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'workout-row-title';
+      title.textContent = formatDateTime(w.started_at);
+      if (w.incomplete) {
+        const badge = document.createElement('span');
+        badge.className = 'badge badge-warn';
+        badge.style.marginLeft = '0.5rem';
+        badge.textContent = 'Recovered';
+        title.appendChild(badge);
+      }
+      const sub = document.createElement('div');
+      sub.className = 'workout-row-sub';
+      const devices = [w.hr_device?.name, w.fan_device?.name].filter(Boolean).join(' · ');
+      sub.textContent = devices || w.id;
+      left.append(title, sub);
+
+      const right = document.createElement('div');
+      right.className = 'workout-row-stats';
+      right.textContent = `${formatDuration(w.duration_s)} · Avg HR ${hrAvg > 0 ? hrAvg + ' bpm' : '—'} · Avg Fan ${fanAvg}%`;
+
+      row.append(left, right);
+      row.addEventListener('click', () => selectWorkout(w.id));
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectWorkout(w.id);
+        }
+      });
+      els.workoutsList.appendChild(row);
+    }
+  }
+
+  async function selectWorkout(id) {
+    selectedWorkoutId = id;
+    for (const row of els.workoutsList.children) {
+      row.classList.remove('selected');
+    }
+    try {
+      const res = await fetch(`/api/workouts/${encodeURIComponent(id)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const detail = await res.json();
+      renderWorkoutDetail(detail);
+      // Re-highlight selected row
+      const listRes = await fetch('/api/workouts');
+      if (listRes.ok) {
+        const data = await listRes.json();
+        renderWorkoutsList(data.workouts || []);
+      }
+    } catch (err) {
+      els.alertBanner.hidden = false;
+      els.alertBanner.textContent = `Load workout: ${err.message}`;
+    }
+  }
+
+  function renderWorkoutDetail(detail) {
+    const hdr = detail.header || {};
+    const sum = detail.summary || {};
+    const stats = sum.stats || {};
+    els.workoutDetailCard.hidden = false;
+    els.workoutDetailTitle.textContent = formatDateTime(hdr.started_at);
+    const metaParts = [
+      `Duration ${formatDuration(sum.duration_s)}`,
+      `${sum.sample_count || 0} samples`,
+    ];
+    if (hdr.hr_device?.name) metaParts.push(hdr.hr_device.name);
+    if (hdr.fan_device?.name) metaParts.push(hdr.fan_device.name);
+    els.workoutDetailMeta.textContent = metaParts.join(' · ');
+
+    const encId = encodeURIComponent(hdr.id);
+    els.workoutExportJsonl.href = `/api/workouts/${encId}/export?format=jsonl`;
+    els.workoutExportCsv.href = `/api/workouts/${encId}/export?format=csv`;
+
+    const statItems = [
+      ['Duration', formatDuration(sum.duration_s)],
+      ['Avg HR', stats.hr_bpm ? `${Math.round(stats.hr_bpm.avg)} bpm` : '—'],
+      ['Max HR', stats.hr_bpm ? `${Math.round(stats.hr_bpm.max)} bpm` : '—'],
+      ['Avg Fan', stats.fan_applied_pct ? `${Math.round(stats.fan_applied_pct.avg)}%` : '—'],
+      ['Max Fan', stats.fan_applied_pct ? `${Math.round(stats.fan_applied_pct.max)}%` : '—'],
+    ];
+    if (stats.power_w) {
+      statItems.push(['Avg Power', `${Math.round(stats.power_w.avg)} W`]);
+    }
+
+    els.workoutStatsGrid.innerHTML = '';
+    for (const [label, val] of statItems) {
+      const box = document.createElement('div');
+      box.className = 'workout-stat';
+      const l = document.createElement('div');
+      l.className = 'workout-stat-label';
+      l.textContent = label;
+      const v = document.createElement('div');
+      v.className = 'workout-stat-val';
+      v.textContent = val;
+      box.append(l, v);
+      els.workoutStatsGrid.appendChild(box);
+    }
+
+    renderWorkoutChart(detail.samples || []);
+  }
+
+  function renderWorkoutChart(samples) {
+    const svg = els.workoutChartSvg;
+    const W = 640;
+    const H = 240;
+    const pad = { l: 42, r: 42, t: 16, b: 28 };
+    const pw = W - pad.l - pad.r;
+    const ph = H - pad.t - pad.b;
+
+    if (!samples || samples.length === 0) {
+      svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="var(--muted)" font-size="13">No samples recorded</text>`;
+      return;
+    }
+
+    const hrs = samples.map((s) => (s.metrics && s.metrics.hr_bpm) || 0);
+    const fans = samples.map((s) => (s.metrics && s.metrics.fan_applied_pct) || 0);
+    const validHrs = hrs.filter((v) => v > 0);
+    const minHR = validHrs.length ? Math.max(40, Math.min(...validHrs) - 10) : 60;
+    const maxHR = validHrs.length ? Math.min(230, Math.max(...validHrs) + 10) : 180;
+    const hrRange = Math.max(10, maxHR - minHR);
+
+    const maxElapsed = Math.max(1, samples[samples.length - 1].elapsed_s || samples.length - 1);
+    const xOf = (s) => pad.l + ((s.elapsed_s || 0) / maxElapsed) * pw;
+    const yHR = (bpm) => pad.t + ph - ((Math.max(minHR, Math.min(maxHR, bpm)) - minHR) / hrRange) * ph;
+    const yFan = (pct) => pad.t + ph - (Math.max(0, Math.min(100, pct)) / 100) * ph;
+
+    const grid = [0, 50, 100].map((pct) => {
+      const y = yFan(pct).toFixed(1);
+      const hrTick = Math.round(minHR + (pct / 100) * hrRange);
+      return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3" />
+              <text x="${pad.l - 6}" y="${Number(y) + 4}" text-anchor="end" fill="var(--err)" font-size="11">${hrTick}</text>
+              <text x="${W - pad.r + 6}" y="${Number(y) + 4}" text-anchor="start" fill="var(--brand)" font-size="11">${pct}%</text>`;
+    }).join('');
+
+    const fanPath = samples.map((s, i) => `${i === 0 ? 'M' : 'L'}${xOf(s).toFixed(1)},${yFan(fans[i]).toFixed(1)}`).join(' ');
+
+    const hrSegments = [];
+    let cur = [];
+    for (let i = 0; i < samples.length; i++) {
+      if (hrs[i] > 0) {
+        cur.push([xOf(samples[i]), yHR(hrs[i])]);
+      } else if (cur.length > 0) {
+        hrSegments.push(cur);
+        cur = [];
+      }
+    }
+    if (cur.length > 0) hrSegments.push(cur);
+
+    const hrPaths = hrSegments.map((pts) => {
+      const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+      return `<path d="${d}" fill="none" stroke="var(--err)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`;
+    }).join('');
+
+    svg.innerHTML = `${grid}
+      <path d="${fanPath}" fill="none" stroke="var(--brand)" stroke-width="2" opacity="0.85" stroke-linejoin="round" />
+      ${hrPaths}
+      <text x="${pad.l}" y="${H - 6}" fill="var(--muted)" font-size="11">0:00</text>
+      <text x="${W - pad.r}" y="${H - 6}" text-anchor="end" fill="var(--muted)" font-size="11">${formatDuration(maxElapsed)}</text>`;
+  }
+
+  els.tabLiveBtn.addEventListener('click', () => switchTab('live'));
+  els.tabWorkoutsBtn.addEventListener('click', () => switchTab('workouts'));
+  els.refreshWorkoutsBtn.addEventListener('click', () => loadWorkouts());
+  els.workoutDeleteBtn.addEventListener('click', async () => {
+    if (!selectedWorkoutId) return;
+    try {
+      const res = await fetch(`/api/workouts/${encodeURIComponent(selectedWorkoutId)}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      selectedWorkoutId = null;
+      await loadWorkouts();
+    } catch (err) {
+      els.alertBanner.hidden = false;
+      els.alertBanner.textContent = `Delete workout: ${err.message}`;
     }
   });
 

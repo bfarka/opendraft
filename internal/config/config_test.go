@@ -21,19 +21,23 @@ func TestLoadMissingReturnsDefault(t *testing.T) {
 func TestSaveAndLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
 	want := Config{
-		BLEDeviceID:   "AA:BB:CC:DD:EE:FF",
-		BLEDeviceName: "TICKR 1234",
-		FanDeviceID:   "shellydimmer2-123456",
-		FanDeviceName: "shellydimmer2-123456 (Shelly)",
-		FanHost:       "192.168.1.80:80",
-		FanModel:      "shelly",
-		MinHR:         120,
-		MaxHR:         165,
-		MinSpeed:      15,
-		MaxSpeed:      100,
-		WindowSeconds: 90,
-		Percentile:    85,
-		WebPort:       9090,
+		BLEDeviceID:         "AA:BB:CC:DD:EE:FF",
+		BLEDeviceName:       "TICKR 1234",
+		FanDeviceID:         "shellydimmer2-123456",
+		FanDeviceName:       "shellydimmer2-123456 (Shelly)",
+		FanHost:             "192.168.1.80:80",
+		FanModel:            "shelly",
+		MinHR:               120,
+		MaxHR:               165,
+		MinSpeed:            15,
+		MaxSpeed:            100,
+		WindowSeconds:       90,
+		Percentile:          85,
+		WebPort:             9090,
+		OTELEnabled:         true,
+		OTELEndpoint:        "https://abc12345.live.dynatrace.com/api/v2/otlp",
+		OTELToken:           "dt0c01.test",
+		OTELIntervalSeconds: 2,
 	}
 	if err := Save(path, want); err != nil {
 		t.Fatalf("Save() unexpected error: %v", err)

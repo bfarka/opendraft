@@ -12,6 +12,13 @@
 *.test
 *.out
 coverage.txt
+coverage.html
+coverage-baseline.txt
+junit.xml
+tests/ui/node_modules/
+tests/ui/playwright-report/
+tests/ui/test-results/
+tests/ui/blob-report/
 
 # Environment & local config
 .env

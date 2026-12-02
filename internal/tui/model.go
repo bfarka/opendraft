@@ -11,8 +11,10 @@ import (
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
 	"github.com/bfarka/opendraft/internal/hr/multi"
+	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
 	"github.com/bfarka/opendraft/internal/web"
+	"github.com/bfarka/opendraft/internal/workout"
 )
 
 type viewState int
@@ -50,6 +52,7 @@ type hrConnectedMsg struct {
 type hrConnectErrMsg struct{ err error }
 type hrReadingMsg domain.HRReading
 type hrClosedMsg struct{}
+type hrReconnectMsg struct{}
 
 type tickMsg time.Time
 
@@ -110,6 +113,8 @@ type Model struct {
 	errMsg       string
 	webBridge    *web.Bridge
 	webURL       string
+	telemetry    *telemetry.Manager
+	workoutRec   *workout.Recorder
 }
 
 // NewModel initializes the TUI model.
@@ -174,6 +179,54 @@ func (m Model) WithWebBridge(b *web.Bridge) Model {
 func (m Model) WithWebURL(url string) Model {
 	m.webURL = url
 	return m
+}
+
+// WithTelemetry attaches an optional telemetry.Manager for on-demand toggling in the TUI.
+func (m Model) WithTelemetry(t *telemetry.Manager) Model {
+	m.telemetry = t
+	if m.loop != nil {
+		m.loop.SetTelemetry(t)
+	}
+	return m
+}
+
+// WithWorkoutRecorder attaches a workout.Recorder for TUI-driven sessions.
+func (m Model) WithWorkoutRecorder(rec *workout.Recorder) Model {
+	m.workoutRec = rec
+	return m
+}
+
+func (m *Model) workoutMeta() workout.SessionMeta {
+	meta := workout.SessionMeta{
+		AppVersion: m.version,
+		Curve: &workout.CurveMeta{
+			MinHR:         m.cfg.MinHR,
+			MaxHR:         m.cfg.MaxHR,
+			MinSpeed:      m.cfg.MinSpeed,
+			MaxSpeed:      m.cfg.MaxSpeed,
+			WindowSeconds: m.cfg.WindowSeconds,
+			Percentile:    m.cfg.Percentile,
+		},
+	}
+	if m.selectedHR != nil {
+		meta.HRDevice = &workout.DeviceMeta{ID: m.selectedHR.ID, Name: m.selectedHR.Name}
+	}
+	if m.selectedFan != nil {
+		meta.FanDevice = &workout.DeviceMeta{
+			ID:    m.selectedFan.ID,
+			Name:  m.selectedFan.Name,
+			Host:  m.selectedFan.IP,
+			Model: m.selectedFan.Model,
+		}
+	}
+	return meta
+}
+
+func (m *Model) syncWorkout() {
+	if m.workoutRec == nil || m.loop == nil {
+		return
+	}
+	_ = m.workoutRec.Sync(m.loop.State(), m.workoutMeta())
 }
 
 func (m *Model) notifyWeb() {
@@ -382,6 +435,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case hrConnectErrMsg:
 		m.errMsg = fmt.Sprintf("BLE connect: %v", msg.err)
+		if m.selectedHR != nil {
+			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg {
+				return hrReconnectMsg{}
+			})
+		}
 		return m, nil
 
 	case fanLeadingEdgeMsg:
@@ -400,8 +458,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case hrClosedMsg:
-		m.statusMsg = "HR stream closed"
+		m.hrCh = nil
+		m.statusMsg = "HR stream closed; reconnecting..."
 		m.notifyWeb()
+		if m.selectedHR != nil {
+			return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg {
+				return hrReconnectMsg{}
+			})
+		}
+		return m, nil
+
+	case hrReconnectMsg:
+		if m.selectedHR != nil && m.hrCh == nil && m.hrSource != nil {
+			m.statusMsg = fmt.Sprintf("Reconnecting to %s...", m.selectedHR.Name)
+			return m, m.connectHR(*m.selectedHR)
+		}
 		return m, nil
 
 	case tickMsg:

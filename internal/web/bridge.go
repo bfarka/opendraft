@@ -11,7 +11,9 @@ import (
 	"github.com/bfarka/opendraft/internal/config"
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
+	"github.com/bfarka/opendraft/internal/workout"
 )
 
 // CurveConfig holds the editable HR-to-fan curve and rolling window parameters.
@@ -64,27 +66,30 @@ type FanFactory func(dev domain.FanDevice) domain.FanController
 
 // State is the JSON-serializable snapshot exposed by the WebUI API and SSE stream.
 type State struct {
-	Version       string         `json:"version"`
-	Running       bool           `json:"running"`
-	Mode          string         `json:"mode"`
-	BPM           uint8          `json:"bpm"`
-	EffectiveBPM  uint8          `json:"effective_bpm"`
-	WindowCount   int            `json:"window_count"`
-	WindowSeconds int            `json:"window_seconds"`
-	Percentile    int            `json:"percentile"`
-	TargetSpeed   int            `json:"target_speed"`
-	AppliedSpeed  int            `json:"applied_speed"`
-	HRConnected   bool           `json:"hr_connected"`
-	LastHRAt      *time.Time     `json:"last_hr_at,omitempty"`
-	LastErr       string         `json:"last_err,omitempty"`
-	History       []int          `json:"history"`
-	Curve         CurveConfig    `json:"curve"`
-	HRDevice      *DeviceInfo    `json:"hr_device,omitempty"`
-	FanDevice     *DeviceInfo    `json:"fan_device,omitempty"`
-	Discovery     DiscoveryState `json:"discovery"`
-	StatusMsg     string         `json:"status_msg,omitempty"`
-	ErrMsg        string         `json:"err_msg,omitempty"`
-	UpdatedAt     time.Time      `json:"updated_at"`
+	Version             string           `json:"version"`
+	Running             bool             `json:"running"`
+	Mode                string           `json:"mode"`
+	BPM                 uint8            `json:"bpm"`
+	EffectiveBPM        uint8            `json:"effective_bpm"`
+	WindowCount         int              `json:"window_count"`
+	WindowSeconds       int              `json:"window_seconds"`
+	Percentile          int              `json:"percentile"`
+	TargetSpeed         int              `json:"target_speed"`
+	AppliedSpeed        int              `json:"applied_speed"`
+	HRConnected         bool             `json:"hr_connected"`
+	LastHRAt            *time.Time       `json:"last_hr_at,omitempty"`
+	LastErr             string           `json:"last_err,omitempty"`
+	History             []int            `json:"history"`
+	Curve               CurveConfig      `json:"curve"`
+	HRDevice            *DeviceInfo      `json:"hr_device,omitempty"`
+	FanDevice           *DeviceInfo      `json:"fan_device,omitempty"`
+	Discovery           DiscoveryState   `json:"discovery"`
+	Telemetry           telemetry.Status `json:"telemetry"`
+	StatusMsg           string           `json:"status_msg,omitempty"`
+	ErrMsg              string           `json:"err_msg,omitempty"`
+	RecordingWorkoutID  string           `json:"recording_workout_id,omitempty"`
+	RecordingElapsedSec int              `json:"recording_elapsed_s,omitempty"`
+	UpdatedAt           time.Time        `json:"updated_at"`
 }
 
 // Bridge coordinates thread-safe state access and control actions between the app and HTTP server.
@@ -99,6 +104,7 @@ type Bridge struct {
 	hrSource       domain.HeartRateSource
 	fanDisc        domain.FanDiscoverer
 	fanFactory     FanFactory
+	telemetry      *telemetry.Manager
 	onDeviceSync   func(hr *domain.HRDevice, fan *domain.FanDevice, cfg config.Config, fanCtrl domain.FanController)
 	scanCancel     context.CancelFunc
 	scanGen        uint64
@@ -109,8 +115,11 @@ type Bridge struct {
 	discoveredHR   []domain.HRDevice
 	discoveredFan  []domain.FanDevice
 	hrStreamCancel context.CancelFunc
+	hrStreamGen    uint64
 	statusMsg      string
 	errMsg         string
+	workoutStore   *workout.Store
+	workoutRec     *workout.Recorder
 	subs           map[chan State]struct{}
 }
 
@@ -133,7 +142,122 @@ func (b *Bridge) SetLoop(loop *control.Loop) {
 	b.mu.Lock()
 	b.loop = loop
 	b.mu.Unlock()
+	b.syncWorkout()
 	b.Notify()
+}
+
+// SetTelemetry attaches the telemetry.Manager to the bridge.
+func (b *Bridge) SetTelemetry(t *telemetry.Manager) {
+	b.mu.Lock()
+	b.telemetry = t
+	b.mu.Unlock()
+	b.Notify()
+}
+
+// SetTelemetryEnabled toggles OpenTelemetry ingestion on or off on demand.
+func (b *Bridge) SetTelemetryEnabled(enabled bool) (State, error) {
+	b.mu.RLock()
+	tel := b.telemetry
+	ctx := b.ctx
+	cfgPath := b.cfgPath
+	b.mu.RUnlock()
+
+	if tel == nil {
+		return b.Snapshot(), fmt.Errorf("telemetry manager is not configured")
+	}
+
+	var err error
+	if enabled {
+		err = tel.Enable(ctx)
+	} else {
+		err = tel.Disable(ctx)
+	}
+	if err != nil {
+		return b.Snapshot(), err
+	}
+
+	b.mu.Lock()
+	b.cfg.OTELEnabled = enabled
+	cfg := b.cfg
+	b.mu.Unlock()
+	if cfgPath != "" {
+		_ = config.Save(cfgPath, cfg)
+	}
+
+	st := b.Snapshot()
+	b.Notify()
+	return st, nil
+}
+
+// SetWorkout attaches a workout.Store and workout.Recorder to the bridge.
+func (b *Bridge) SetWorkout(store *workout.Store, rec *workout.Recorder) {
+	b.mu.Lock()
+	b.workoutStore = store
+	b.workoutRec = rec
+	b.mu.Unlock()
+	if rec != nil {
+		rec.SetStateProvider(b.workoutState)
+	}
+}
+
+// WorkoutStore returns the attached workout.Store, if any.
+func (b *Bridge) WorkoutStore() *workout.Store {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.workoutStore
+}
+
+func (b *Bridge) workoutState() (control.Snapshot, workout.SessionMeta) {
+	b.mu.RLock()
+	loop := b.loop
+	cfg := b.cfg
+	hrDev := b.hrDev
+	fanDev := b.fanDev
+	b.mu.RUnlock()
+
+	var snap control.Snapshot
+	if loop != nil {
+		snap = loop.State()
+	}
+
+	meta := workout.SessionMeta{
+		AppVersion: version.String(),
+		Curve: &workout.CurveMeta{
+			MinHR:         cfg.MinHR,
+			MaxHR:         cfg.MaxHR,
+			MinSpeed:      cfg.MinSpeed,
+			MaxSpeed:      cfg.MaxSpeed,
+			WindowSeconds: cfg.WindowSeconds,
+			Percentile:    cfg.Percentile,
+		},
+	}
+	if hrDev != nil {
+		meta.HRDevice = &workout.DeviceMeta{ID: hrDev.ID, Name: hrDev.Name}
+	}
+	if fanDev != nil {
+		host := fanDev.IP
+		if host != "" && fanDev.Port > 0 && fanDev.Port != 80 {
+			host = net.JoinHostPort(host, strconv.Itoa(fanDev.Port))
+		}
+		meta.FanDevice = &workout.DeviceMeta{
+			ID:    fanDev.ID,
+			Name:  fanDev.Name,
+			Host:  host,
+			Model: fanDev.Model,
+		}
+	}
+	return snap, meta
+}
+
+func (b *Bridge) syncWorkout() {
+	b.mu.RLock()
+	rec := b.workoutRec
+	b.mu.RUnlock()
+	if rec == nil {
+		return
+	}
+	snap, meta := b.workoutState()
+	_ = rec.Sync(snap, meta)
 }
 
 // SetDevices updates the active HR and fan device metadata and notifies subscribers.
@@ -186,12 +310,14 @@ func (b *Bridge) Snapshot() State {
 	cfg := b.cfg
 	hrDev := b.hrDev
 	fanDev := b.fanDev
+	workoutRec := b.workoutRec
 	statusMsg := b.statusMsg
 	errMsg := b.errMsg
 	bleScanning := b.bleScanning
 	fanScanning := b.fanScanning
 	bleErr := b.bleErr
 	fanErr := b.fanErr
+	tel := b.telemetry
 	discHR := make([]DiscoveredHR, len(b.discoveredHR))
 	for i, d := range b.discoveredHR {
 		name := d.Name
@@ -287,6 +413,15 @@ func (b *Bridge) Snapshot() State {
 	if s.History == nil {
 		s.History = []int{}
 	}
+	if tel != nil {
+		s.Telemetry = tel.Status()
+	}
+	if workoutRec != nil {
+		if active, ok := workoutRec.Active(); ok {
+			s.RecordingWorkoutID = active.ID
+			s.RecordingElapsedSec = active.ElapsedSec
+		}
+	}
 	return s
 }
 
@@ -310,6 +445,7 @@ func (b *Bridge) Subscribe() (<-chan State, func()) {
 
 // Notify broadcasts the latest State to all active SSE subscribers without blocking.
 func (b *Bridge) Notify() {
+	b.syncWorkout()
 	b.mu.RLock()
 	hasSubs := len(b.subs) > 0
 	b.mu.RUnlock()
@@ -339,6 +475,7 @@ func (b *Bridge) Start() State {
 	if loop != nil {
 		loop.Start(ctx)
 	}
+	b.syncWorkout()
 	b.Notify()
 	return b.Snapshot()
 }
@@ -353,6 +490,7 @@ func (b *Bridge) Stop() State {
 	if loop != nil {
 		loop.Stop(ctx)
 	}
+	b.syncWorkout()
 	b.Notify()
 	return b.Snapshot()
 }
@@ -453,6 +591,7 @@ func (b *Bridge) CancelHRStream() {
 	b.mu.Lock()
 	cancel := b.hrStreamCancel
 	b.hrStreamCancel = nil
+	b.hrStreamGen++
 	b.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -632,6 +771,8 @@ func (b *Bridge) ConnectHR(id string) (State, error) {
 	b.fanScanning = false
 	prevHRCancel := b.hrStreamCancel
 	b.hrStreamCancel = nil
+	b.hrStreamGen++
+	gen := b.hrStreamGen
 	b.mu.Unlock()
 
 	if scanCancel != nil {
@@ -667,36 +808,149 @@ func (b *Bridge) ConnectHR(id string) (State, error) {
 		}
 	}
 
-	go func() {
-		for {
-			select {
-			case <-connCtx.Done():
-				return
-			case r, ok := <-ch:
-				if !ok {
-					b.mu.Lock()
-					b.statusMsg = "HR stream closed"
-					b.mu.Unlock()
-					b.Notify()
-					return
-				}
-				b.mu.RLock()
-				loop := b.loop
-				ctx := b.ctx
-				b.mu.RUnlock()
-				if loop != nil {
-					loop.HandleHR(ctx, r)
-				}
-				b.Notify()
-			}
-		}
-	}()
+	go b.runHRStream(connCtx, gen, dev, ch)
 
 	if syncFn != nil {
 		syncFn(&cp, nil, cfg, nil)
 	}
 	b.Notify()
 	return b.Snapshot(), nil
+}
+
+// StartHRAutoConnect connects to dev and automatically reconnects if the BLE connection drops.
+func (b *Bridge) StartHRAutoConnect(dev domain.HRDevice) {
+	if dev.ID == "" {
+		return
+	}
+	if dev.Name == "" {
+		dev.Name = dev.ID
+	}
+
+	b.mu.Lock()
+	hrSource := b.hrSource
+	if hrSource == nil {
+		b.mu.Unlock()
+		return
+	}
+	prevCancel := b.hrStreamCancel
+	connCtx, cancel := context.WithCancel(b.ctx)
+	b.hrStreamCancel = cancel
+	b.hrStreamGen++
+	gen := b.hrStreamGen
+	cp := dev
+	b.hrDev = &cp
+	b.statusMsg = fmt.Sprintf("Connecting HR: %s...", dev.Name)
+	b.errMsg = ""
+	b.mu.Unlock()
+
+	if prevCancel != nil {
+		prevCancel()
+	}
+	b.Notify()
+
+	go b.reconnectHRLoop(connCtx, gen, dev)
+}
+
+// ReconnectHR triggers an immediate reconnect to the active or saved HR device.
+func (b *Bridge) ReconnectHR() (State, error) {
+	b.mu.RLock()
+	var dev domain.HRDevice
+	if b.hrDev != nil {
+		dev = *b.hrDev
+	} else if b.cfg.BLEDeviceID != "" {
+		dev = domain.HRDevice{ID: b.cfg.BLEDeviceID, Name: b.cfg.BLEDeviceName}
+	}
+	b.mu.RUnlock()
+
+	if dev.ID == "" {
+		return b.Snapshot(), fmt.Errorf("no HR device selected")
+	}
+	return b.ConnectHR(dev.ID)
+}
+
+func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRDevice, ch <-chan domain.HRReading) {
+	for {
+		select {
+		case <-connCtx.Done():
+			return
+		case r, ok := <-ch:
+			if !ok {
+				b.mu.Lock()
+				if b.hrStreamGen != gen || connCtx.Err() != nil {
+					b.mu.Unlock()
+					return
+				}
+				b.statusMsg = fmt.Sprintf("HR disconnected (%s); reconnecting...", dev.Name)
+				b.mu.Unlock()
+				b.Notify()
+				b.reconnectHRLoop(connCtx, gen, dev)
+				return
+			}
+			b.mu.RLock()
+			loop := b.loop
+			ctx := b.ctx
+			b.mu.RUnlock()
+			if loop != nil {
+				loop.HandleHR(ctx, r)
+			}
+			b.Notify()
+		}
+	}
+}
+
+func (b *Bridge) reconnectHRLoop(connCtx context.Context, gen uint64, dev domain.HRDevice) {
+	backoff := 2 * time.Second
+	const maxBackoff = 15 * time.Second
+
+	for {
+		b.mu.RLock()
+		if b.hrStreamGen != gen || connCtx.Err() != nil {
+			b.mu.RUnlock()
+			return
+		}
+		hrSource := b.hrSource
+		b.mu.RUnlock()
+		if hrSource == nil {
+			return
+		}
+
+		ch, err := hrSource.Connect(connCtx, dev.ID)
+		if err == nil {
+			b.mu.Lock()
+			if b.hrStreamGen != gen || connCtx.Err() != nil {
+				b.mu.Unlock()
+				return
+			}
+			b.errMsg = ""
+			b.statusMsg = fmt.Sprintf("Connected HR: %s", dev.Name)
+			b.mu.Unlock()
+			b.Notify()
+			b.runHRStream(connCtx, gen, dev, ch)
+			return
+		}
+
+		b.mu.Lock()
+		if b.hrStreamGen != gen || connCtx.Err() != nil {
+			b.mu.Unlock()
+			return
+		}
+		b.statusMsg = fmt.Sprintf("Reconnecting HR (%s) in %s...", dev.Name, backoff)
+		b.errMsg = fmt.Sprintf("HR connect: %v", err)
+		b.mu.Unlock()
+		b.Notify()
+
+		timer := time.NewTimer(backoff)
+		select {
+		case <-connCtx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
 }
 
 // SelectFan selects a discovered Shelly dimmer by ID, updates the control loop, and persists it.

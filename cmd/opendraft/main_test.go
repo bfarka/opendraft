@@ -103,7 +103,7 @@ func TestRunFailsWhenWebUIPortInUse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen temp port: %v", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	addr := ln.Addr().String()

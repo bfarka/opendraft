@@ -36,7 +36,9 @@ func TestFrameDecoder(t *testing.T) {
 		var dec FrameDecoder
 		bad := append([]byte(nil), f1...)
 		bad[len(bad)-1] ^= 0xFF
-		stream := append(bad, f2...)
+		stream := make([]byte, 0, len(bad)+len(f2))
+		stream = append(stream, bad...)
+		stream = append(stream, f2...)
 
 		got := dec.Feed(stream)
 		if len(got) != 1 || got[0].MsgID != msgBroadcastData {

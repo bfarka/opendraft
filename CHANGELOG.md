@@ -1,5 +1,83 @@
 # Changelog
 
+## [1.10.0](https://github.com/bfarka/opendraft/compare/v1.9.1...v1.10.0) (2026-12-02)
+
+
+### Features
+
+* **workout:** add JSONL workout activity storage and WebUI workouts tab ([ac38af9](https://github.com/bfarka/opendraft/commit/ac38af9ff583469f871f804c4601c5caf106706c))
+* **workout:** add JSONL workout activity storage and WebUI workouts tab ([3501881](https://github.com/bfarka/opendraft/commit/35018812aaa0391833b582bd14ccf321bf22e833))
+
+
+### Bug Fixes
+
+* **web:** handle Close error return in workout export ([fb3e10e](https://github.com/bfarka/opendraft/commit/fb3e10edb079b0083c7713dd75f46767a2285a4f))
+* **workout:** handle Close error returns for golangci-lint errcheck ([6317a5a](https://github.com/bfarka/opendraft/commit/6317a5a27143e1412e0fd6525c068d06a838ddb4))
+* **workout:** handle Close error returns for golangci-lint errcheck ([006897c](https://github.com/bfarka/opendraft/commit/006897cadaa347b5aa40a065a90280cab97b1e65))
+
+## [1.9.1](https://github.com/bfarka/opendraft/compare/v1.9.0...v1.9.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **release:** publish Linux binaries on release ([ae46a28](https://github.com/bfarka/opendraft/commit/ae46a2806aece0f283c1a00bfbc144465067ca22))
+* **release:** publish Linux binaries on release ([521ccfe](https://github.com/bfarka/opendraft/commit/521ccfe318cf046dfe6efb358e101bd9b4340b85))
+
+## [1.9.0](https://github.com/bfarka/opendraft/compare/v1.8.0...v1.9.0) (2026-12-02)
+
+
+### Features
+
+* **ci:** add test results, coverage reporting, and golangci-lint ([d7c8ac4](https://github.com/bfarka/opendraft/commit/d7c8ac49dc0a538805fe243db6e353a41c8e845d))
+
+
+### Bug Fixes
+
+* **ci:** keep test job check name and avoid duplicate test run ([80e6e6d](https://github.com/bfarka/opendraft/commit/80e6e6d605d98d7cb8a7cffb894920bedeb3be66))
+
+## [1.8.0](https://github.com/bfarka/opendraft/compare/v1.7.1...v1.8.0) (2026-12-02)
+
+
+### Features
+
+* **otel:** add on-demand Dynatrace OTLP ingestion and fix BLE reconnect ([fa0382f](https://github.com/bfarka/opendraft/commit/fa0382fc54087b78036cf4bd8a7053dc1455fdee))
+* **otel:** on-demand Dynatrace OTLP ingestion & BLE auto-reconnect ([29f7923](https://github.com/bfarka/opendraft/commit/29f79230ee93340979732d21bda8976fd9bd7534))
+
+
+### Bug Fixes
+
+* **ant:** bound frame payload length during decode ([353b3df](https://github.com/bfarka/opendraft/commit/353b3df5dea1378b1343c89fe8df5a185f1829ed))
+
+## [1.7.1](https://github.com/bfarka/opendraft/compare/v1.7.0...v1.7.1) (2026-12-01)
+
+
+### Documentation
+
+* add TUI screenshots ([d00bfcc](https://github.com/bfarka/opendraft/commit/d00bfcc92367480977331c3e6f82380d9599d581))
+* add WebUI and TUI screenshots ([721a9db](https://github.com/bfarka/opendraft/commit/721a9db4fbc48c3579e77a4ac64ebd26803b2f69))
+* add WebUI screenshots ([1866eaa](https://github.com/bfarka/opendraft/commit/1866eaaa5b740ccf459fd69a5a4eee3a807d0fc1))
+
+## [1.7.0](https://github.com/bfarka/opendraft/compare/v1.6.0...v1.7.0) (2026-12-01)
+
+
+### Features
+
+* **ci:** publish linux amd64/arm64 release binaries ([94a28ab](https://github.com/bfarka/opendraft/commit/94a28ab1467d288319e5d695346073f20e692e11))
+* **ci:** publish linux amd64/arm64 release binaries ([0b6c17c](https://github.com/bfarka/opendraft/commit/0b6c17cfccbdfeeee1c59dddd24f11d1bd979177))
+
+## [1.6.0](https://github.com/bfarka/opendraft/compare/v1.5.0...v1.6.0) (2026-11-26)
+
+
+### Features
+
+* add ANT+ heart rate monitor support alongside BLE ([7115220](https://github.com/bfarka/opendraft/commit/7115220cf3e0e4735ad4415f12b789bb0148867f))
+* add ANT+ heart rate monitor support alongside BLE ([7e308b0](https://github.com/bfarka/opendraft/commit/7e308b039702a9a093b8c75f4c001d25cba0a922))
+
+
+### Documentation
+
+* document ANT+ USB stick support and Raspberry Pi udev rule ([66a7a5a](https://github.com/bfarka/opendraft/commit/66a7a5a65c7a8efa3e10f908cd1ba3753eb24eb5))
+
 ## [1.5.0](https://github.com/bfarka/opendraft/compare/v1.4.1...v1.5.0) (2026-11-21)
 
 

@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/bfarka/opendraft/internal/domain"
+	"github.com/bfarka/opendraft/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	otellog "go.opentelemetry.io/otel/log"
 )
 
 // Mode represents whether fan speed is driven by HR or set manually.
@@ -40,6 +43,7 @@ type Loop struct {
 	minDelta    int
 	hrTimeout   time.Duration
 	nowFn       func() time.Time
+	telemetry   *telemetry.Manager
 
 	mu           sync.Mutex
 	running      bool
@@ -80,6 +84,13 @@ func (l *Loop) State() Snapshot {
 	return l.snapshotLocked()
 }
 
+// SetTelemetry attaches an optional telemetry Manager for lifecycle and error logging.
+func (l *Loop) SetTelemetry(t *telemetry.Manager) {
+	l.mu.Lock()
+	l.telemetry = t
+	l.mu.Unlock()
+}
+
 // Start enables fan control and immediately turns the fan on.
 func (l *Loop) Start(ctx context.Context) Snapshot {
 	l.mu.Lock()
@@ -99,7 +110,11 @@ func (l *Loop) Start(ctx context.Context) Snapshot {
 	}
 	l.maybeApplyLocked(ctx, true)
 	snap := l.snapshotLocked()
+	tel := l.telemetry
 	l.mu.Unlock()
+	if tel != nil {
+		tel.LogEvent(ctx, otellog.SeverityInfo, "loop_started", "Fan control loop started", attribute.String("mode", string(snap.Mode)))
+	}
 	return snap
 }
 
@@ -110,7 +125,11 @@ func (l *Loop) Stop(ctx context.Context) Snapshot {
 	l.targetSpeed = 0
 	l.maybeApplyLocked(ctx, true)
 	snap := l.snapshotLocked()
+	tel := l.telemetry
 	l.mu.Unlock()
+	if tel != nil {
+		tel.LogEvent(ctx, otellog.SeverityInfo, "loop_stopped", "Fan control loop stopped")
+	}
 	return snap
 }
 
@@ -194,6 +213,7 @@ func (l *Loop) HandleHR(ctx context.Context, r domain.HRReading) Snapshot {
 // SetMode switches between ModeAuto and ModeManual.
 func (l *Loop) SetMode(ctx context.Context, mode Mode) Snapshot {
 	l.mu.Lock()
+	prev := l.mode
 	l.mode = mode
 	if mode == ModeAuto && l.hrConnected {
 		l.targetSpeed = clampPercent(l.mapper.Map(l.effectiveHRLocked()))
@@ -202,7 +222,11 @@ func (l *Loop) SetMode(ctx context.Context, mode Mode) Snapshot {
 		}
 	}
 	snap := l.snapshotLocked()
+	tel := l.telemetry
 	l.mu.Unlock()
+	if tel != nil && prev != mode {
+		tel.LogEvent(ctx, otellog.SeverityInfo, "mode_changed", "Control loop mode changed", attribute.String("mode", string(mode)))
+	}
 	return snap
 }
 
@@ -224,7 +248,9 @@ func (l *Loop) SetManualSpeed(ctx context.Context, percent int) Snapshot {
 func (l *Loop) CheckTimeout(ctx context.Context) Snapshot {
 	l.mu.Lock()
 	now := l.nowFn()
+	timedOut := false
 	if l.hrConnected && !l.lastHRAt.IsZero() && now.Sub(l.lastHRAt) > l.hrTimeout {
+		timedOut = true
 		l.hrConnected = false
 		l.bpm = 0
 		l.effectiveBPM = 0
@@ -237,7 +263,11 @@ func (l *Loop) CheckTimeout(ctx context.Context) Snapshot {
 		}
 	}
 	snap := l.snapshotLocked()
+	tel := l.telemetry
 	l.mu.Unlock()
+	if timedOut && tel != nil {
+		tel.LogEvent(ctx, otellog.SeverityWarn, "hr_timeout", "Heart rate stream timed out")
+	}
 	return snap
 }
 
@@ -271,6 +301,9 @@ func (l *Loop) maybeApplyLocked(ctx context.Context, force bool) {
 	}
 	if err != nil {
 		l.lastErr = err.Error()
+		if l.telemetry != nil {
+			l.telemetry.LogEvent(ctx, otellog.SeverityError, "fan_error", err.Error(), attribute.Int("target_speed", l.targetSpeed))
+		}
 		return
 	}
 	l.lastErr = ""
