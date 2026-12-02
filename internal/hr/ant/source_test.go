@@ -53,7 +53,7 @@ func TestSourceScan(t *testing.T) {
 	src := NewSourceWithOpener(func(_ context.Context) (Transport, error) {
 		return tr, nil
 	})
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -101,7 +101,7 @@ func TestSourceConnect(t *testing.T) {
 	src := NewSourceWithOpener(func(_ context.Context) (Transport, error) {
 		return tr, nil
 	})
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

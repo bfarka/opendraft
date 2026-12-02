@@ -203,13 +203,13 @@ func TestSSEStreamReceivesUpdates(t *testing.T) {
 	defer cancel()
 
 	pr, pw := io.Pipe()
-	defer pr.Close()
+	defer func() { _ = pr.Close() }()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
 	w := &pipeResponseWriter{header: make(http.Header), pw: pw}
 
 	go func() {
-		defer pw.Close()
+		defer func() { _ = pw.Close() }()
 		h.ServeHTTP(w, req)
 	}()
 

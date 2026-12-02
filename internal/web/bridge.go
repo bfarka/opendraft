@@ -154,7 +154,6 @@ func (b *Bridge) SetTelemetryEnabled(enabled bool) (State, error) {
 	tel := b.telemetry
 	ctx := b.ctx
 	cfgPath := b.cfgPath
-	cfg := b.cfg
 	b.mu.RUnlock()
 
 	if tel == nil {
@@ -173,7 +172,7 @@ func (b *Bridge) SetTelemetryEnabled(enabled bool) (State, error) {
 
 	b.mu.Lock()
 	b.cfg.OTELEnabled = enabled
-	cfg = b.cfg
+	cfg := b.cfg
 	b.mu.Unlock()
 	if cfgPath != "" {
 		_ = config.Save(cfgPath, cfg)

@@ -154,7 +154,7 @@ func run(args []string) error {
 			multi.NamedSource{Name: "ble", Source: bleSrc},
 			multi.NamedSource{Name: "ant", Source: antSrc},
 		)
-		defer hrSource.Close()
+		defer func() { _ = hrSource.Close() }()
 		fanDisc = shelly.NewDiscoverer()
 		fanFactory = func(dev domain.FanDevice) domain.FanController {
 			return shelly.NewClient(dev).WithTelemetry(telMgr)

@@ -155,7 +155,7 @@ func (d *Discoverer) fetchShellyInfo(ctx context.Context, host string, port int)
 	if err != nil {
 		return shellyInfo{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return shellyInfo{}, fmt.Errorf("unexpected status %d", resp.StatusCode)

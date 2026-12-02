@@ -62,7 +62,7 @@ func runDebugScan() error {
 	go func() {
 		defer wg.Done()
 		antSrc := ant.NewSource()
-		defer antSrc.Close()
+		defer func() { _ = antSrc.Close() }()
 		ch, err := antSrc.Scan(ctx)
 		if err != nil {
 			fmt.Printf("[ANT+] %v\n", err)
@@ -108,7 +108,7 @@ func runDebugHR() error {
 		multi.NamedSource{Name: "ble", Source: ble.NewSource()},
 		multi.NamedSource{Name: "ant", Source: ant.NewSource()},
 	)
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 
 	scanCtx, scanCancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer scanCancel()

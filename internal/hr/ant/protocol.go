@@ -6,9 +6,10 @@ import (
 	"fmt"
 )
 
+const syncByte byte = 0xA4
+
 const (
-	syncByte           byte = 0xA4
-	maxFramePayloadLen      = 255
+	maxFramePayloadLen = 255
 
 	// ANT+ message IDs
 	msgChannelEventOrResponse byte = 0x40
@@ -220,13 +221,6 @@ func ParseHRBroadcast(payload []byte) (HRBroadcast, error) {
 		}
 		res.HasRSSI = true
 		res.RSSI = int16(int8(payload[idx+1]))
-		idx += 3
-	}
-
-	if flag&extFlagTimestamp != 0 {
-		if len(payload) >= idx+2 {
-			idx += 2
-		}
 	}
 
 	return res, nil
