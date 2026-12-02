@@ -366,7 +366,7 @@ func (s *Source) connectAttempt(ctx context.Context, deviceID string, addr bluet
 	var sentBattery bool
 	if err := hrChar.EnableNotifications(func(buf []byte) {
 		bpm, parseErr := ParseHeartRateMeasurement(buf)
-		if parseErr != nil {
+		if parseErr != nil || bpm == 0 {
 			return
 		}
 		reading := domain.HRReading{BPM: bpm, Timestamp: time.Now()}
