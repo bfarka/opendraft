@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.12.0](https://github.com/bfarka/opendraft/compare/v1.11.0...v1.12.0) (2026-12-02)
+
+
+### Features
+
+* add ANT+ smart trainer (power & cadence), Devices transport selector, and HR battery tracking ([9d2f7ba](https://github.com/bfarka/opendraft/commit/9d2f7ba3d20f5615b7bd49985d0706f37b28ee21))
+* **web:** add Devices transport selector and HR battery level storage ([67c9f33](https://github.com/bfarka/opendraft/commit/67c9f33ca1b6be53652c4a56e84b7beb03dc52cb))
+* **web:** plot power and cadence in workout chart and update UI tests ([300873b](https://github.com/bfarka/opendraft/commit/300873bd758a1f97c391507795b0a2f398d1159d))
+
+
+### Bug Fixes
+
+* **web:** wrap hr-metrics flex row on narrow mobile viewports ([b4a393f](https://github.com/bfarka/opendraft/commit/b4a393f271787677f0382d63248e41813ebbeb58))
+
 ## [1.11.0](https://github.com/bfarka/opendraft/compare/v1.10.0...v1.11.0) (2026-12-02)
 
 
