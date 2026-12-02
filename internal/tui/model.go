@@ -47,6 +47,7 @@ type fanLeadingEdgeMsg struct{ err error }
 type hrConnectedMsg struct {
 	dev    domain.HRDevice
 	ch     <-chan domain.HRReading
+	ekgCh  <-chan domain.EKGPacket
 	cancel context.CancelFunc
 }
 type hrConnectErrMsg struct{ err error }
@@ -228,7 +229,6 @@ func (m *Model) syncWorkout() {
 	}
 	_ = m.workoutRec.Sync(m.loop.State(), m.workoutMeta())
 }
-
 func (m *Model) notifyWeb() {
 	if m.webBridge != nil {
 		m.webBridge.Notify()
@@ -312,7 +312,11 @@ func (m *Model) connectHR(dev domain.HRDevice) tea.Cmd {
 			cancel()
 			return hrConnectErrMsg{err: err}
 		}
-		return hrConnectedMsg{dev: dev, ch: ch, cancel: cancel}
+		var ekgCh <-chan domain.EKGPacket
+		if ekgSrc, ok := m.hrSource.(domain.EKGSource); ok {
+			ekgCh = ekgSrc.EKG()
+		}
+		return hrConnectedMsg{dev: dev, ch: ch, ekgCh: ekgCh, cancel: cancel}
 	}
 }
 
@@ -423,6 +427,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.saveConfig()
 		m.errMsg = ""
 		m.statusMsg = fmt.Sprintf("Connected HR: %s", msg.dev.Name)
+		if msg.ekgCh != nil {
+			ekgCh := msg.ekgCh
+			bridge := m.webBridge
+			wrec := m.workoutRec
+			go func() {
+				for pkt := range ekgCh {
+					if bridge != nil {
+						bridge.PublishEKG(pkt)
+					} else if wrec != nil {
+						_ = wrec.RecordEKGPacket(pkt)
+					}
+				}
+			}()
+		}
 		if m.webBridge != nil {
 			m.webBridge.SetDevices(m.selectedHR, m.selectedFan)
 			m.webBridge.SetConfig(m.cfg)

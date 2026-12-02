@@ -137,6 +137,15 @@
         <svg id="curve-svg" class="chart-svg" viewBox="0 0 480 180" role="img" aria-label="Heart rate to fan speed curve"></svg>
       </section>
 
+      <!-- Live Polar H10 EKG -->
+      <section id="ekg-card" class="card card-ekg" aria-labelledby="ekg-heading" hidden>
+        <div class="card-head">
+          <h2 id="ekg-heading">Live EKG (Polar H10)</h2>
+          <span id="ekg-meta" class="muted">130 Hz · µV</span>
+        </div>
+        <canvas id="ekg-canvas" class="ekg-canvas" width="960" height="200" aria-label="Live Polar H10 EKG waveform"></canvas>
+      </section>
+
       <!-- Curve & Window Settings -->
       <section class="card card-settings" aria-labelledby="settings-heading">
         <div class="card-head">

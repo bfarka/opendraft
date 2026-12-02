@@ -20,6 +20,8 @@ type NamedSource struct {
 // Discovered device IDs are prefixed with "<transport>:" (e.g. "ble:AA:BB:...", "ant:12345").
 type Source struct {
 	sources []NamedSource
+	mu      sync.Mutex
+	active  domain.HeartRateSource
 }
 
 // New creates a composite HeartRateSource from the given named sources.
@@ -103,6 +105,9 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 	for _, ns := range s.sources {
 		prefix := ns.Name + ":"
 		if strings.HasPrefix(deviceID, prefix) {
+			s.mu.Lock()
+			s.active = ns.Source
+			s.mu.Unlock()
 			return ns.Source.Connect(ctx, strings.TrimPrefix(deviceID, prefix))
 		}
 	}
@@ -111,10 +116,29 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 	// default to BLE if available, otherwise first source.
 	for _, ns := range s.sources {
 		if ns.Name == "ble" {
+			s.mu.Lock()
+			s.active = ns.Source
+			s.mu.Unlock()
 			return ns.Source.Connect(ctx, deviceID)
 		}
 	}
+	s.mu.Lock()
+	s.active = s.sources[0].Source
+	s.mu.Unlock()
 	return s.sources[0].Source.Connect(ctx, deviceID)
+}
+
+// EKG forwards to the active underlying source if it implements domain.EKGSource.
+func (s *Source) EKG() <-chan domain.EKGPacket {
+	s.mu.Lock()
+	act := s.active
+	s.mu.Unlock()
+	if ekgSrc, ok := act.(domain.EKGSource); ok {
+		return ekgSrc.EKG()
+	}
+	ch := make(chan domain.EKGPacket)
+	close(ch)
+	return ch
 }
 
 // Close closes all underlying HeartRateSource implementations.

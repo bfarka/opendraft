@@ -158,8 +158,8 @@ test.describe('opendraft WebUI', () => {
       await scanBtn.click();
     }
 
-    // Mock HR and Shelly devices should appear
-    await expect(page.locator('#disc-hr-list .discovery-item')).toHaveCount(1);
+    // Mock HR (TICKR + Polar H10) and Shelly devices should appear
+    await expect(page.locator('#disc-hr-list .discovery-item')).toHaveCount(2);
     await expect(page.locator('#disc-fan-list .discovery-item')).toHaveCount(1);
 
     await page.locator('#close-devices-btn').click();

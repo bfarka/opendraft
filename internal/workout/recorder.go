@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bfarka/opendraft/internal/control"
+	"github.com/bfarka/opendraft/internal/domain"
 )
 
 // DefaultMinDuration is the minimum workout length kept when a session stops.
@@ -110,6 +111,55 @@ func (r *Recorder) RecordSample(snap control.Snapshot, meta SessionMeta) error {
 		return nil
 	}
 	return r.writeSampleLocked(snap, meta)
+}
+
+// RecordSeries appends a high-frequency waveform series record (e.g. Polar H10 130 Hz ECG)
+// to the active workout JSONL file. It is a no-op if no workout is currently active.
+func (r *Recorder) RecordSeries(s Series) error {
+	if len(s.Values) == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active || r.writer == nil {
+		return nil
+	}
+	s.Type = RecordSeries
+	if s.Timestamp.IsZero() {
+		s.Timestamp = r.nowFn().UTC()
+	} else {
+		s.Timestamp = s.Timestamp.UTC()
+	}
+	if err := writeJSONLine(r.writer, s); err != nil {
+		return fmt.Errorf("write workout series: %w", err)
+	}
+	if err := r.writer.Flush(); err != nil {
+		return fmt.Errorf("flush workout series: %w", err)
+	}
+	return nil
+}
+
+// RecordEKGPacket converts a domain.EKGPacket into a Series record and appends it
+// to the active workout JSONL file.
+func (r *Recorder) RecordEKGPacket(pkt domain.EKGPacket) error {
+	if len(pkt.SamplesUV) == 0 {
+		return nil
+	}
+	vals := make([]float64, len(pkt.SamplesUV))
+	for i, uv := range pkt.SamplesUV {
+		vals[i] = float64(uv)
+	}
+	rate := pkt.SampleRate
+	if rate <= 0 {
+		rate = 130
+	}
+	return r.RecordSeries(Series{
+		Timestamp:    pkt.Timestamp,
+		Stream:       "ecg",
+		SampleRateHz: rate,
+		Unit:         "uV",
+		Values:       vals,
+	})
 }
 
 // Close cleanly finishes any active workout on shutdown.

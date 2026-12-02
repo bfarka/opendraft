@@ -89,6 +89,7 @@ type State struct {
 	TargetSpeed         int              `json:"target_speed"`
 	AppliedSpeed        int              `json:"applied_speed"`
 	HRConnected         bool             `json:"hr_connected"`
+	EKGActive           bool             `json:"ekg_active"`
 	LastHRAt            *time.Time       `json:"last_hr_at,omitempty"`
 	PowerWatts          int              `json:"power_watts"`
 	CadenceRPM          int              `json:"cadence_rpm"`
@@ -142,11 +143,13 @@ type Bridge struct {
 	powerWatts          int
 	cadenceRPM          int
 	lastTrainerAt       time.Time
+	lastEKGAt           time.Time
 	statusMsg           string
 	errMsg              string
 	workoutStore        *workout.Store
 	workoutRec          *workout.Recorder
 	subs                map[chan State]struct{}
+	ekgSubs             map[chan domain.EKGPacket]struct{}
 }
 
 // NewBridge creates a Bridge for the given control loop and configuration.
@@ -160,6 +163,7 @@ func NewBridge(ctx context.Context, loop *control.Loop, cfgPath string, cfg conf
 		cfgPath: cfgPath,
 		cfg:     cfg,
 		subs:    make(map[chan State]struct{}),
+		ekgSubs: make(map[chan domain.EKGPacket]struct{}),
 	}
 }
 
@@ -347,6 +351,7 @@ func (b *Bridge) Snapshot() State {
 	fanDev := b.fanDev
 	trainerDev := b.trainerDev
 	workoutRec := b.workoutRec
+	lastEKGAt := b.lastEKGAt
 	statusMsg := b.statusMsg
 	errMsg := b.errMsg
 	bleScanning := b.bleScanning
@@ -414,6 +419,7 @@ func (b *Bridge) Snapshot() State {
 		},
 		StatusMsg: statusMsg,
 		ErrMsg:    errMsg,
+		EKGActive: !lastEKGAt.IsZero() && time.Since(lastEKGAt) < 5*time.Second,
 		UpdatedAt: time.Now().UTC(),
 	}
 
@@ -509,6 +515,50 @@ func (b *Bridge) Subscribe() (<-chan State, func()) {
 		b.mu.Unlock()
 	}
 	return ch, cancel
+}
+
+// SubscribeEKG registers a buffered channel to receive live EKG packets until cancel is called.
+func (b *Bridge) SubscribeEKG() (<-chan domain.EKGPacket, func()) {
+	ch := make(chan domain.EKGPacket, 32)
+	b.mu.Lock()
+	if b.ekgSubs == nil {
+		b.ekgSubs = make(map[chan domain.EKGPacket]struct{})
+	}
+	b.ekgSubs[ch] = struct{}{}
+	b.mu.Unlock()
+
+	cancel := func() {
+		b.mu.Lock()
+		if _, ok := b.ekgSubs[ch]; ok {
+			delete(b.ekgSubs, ch)
+			close(ch)
+		}
+		b.mu.Unlock()
+	}
+	return ch, cancel
+}
+
+// PublishEKG records an incoming EKG packet to the active workout (if any) and broadcasts it to EKG subscribers.
+func (b *Bridge) PublishEKG(pkt domain.EKGPacket) {
+	now := time.Now()
+	b.mu.Lock()
+	wasActive := !b.lastEKGAt.IsZero() && now.Sub(b.lastEKGAt) < 5*time.Second
+	b.lastEKGAt = now
+	wrec := b.workoutRec
+	for ch := range b.ekgSubs {
+		select {
+		case ch <- pkt:
+		default:
+		}
+	}
+	b.mu.Unlock()
+
+	if wrec != nil {
+		_ = wrec.RecordEKGPacket(pkt)
+	}
+	if !wasActive {
+		b.Notify()
+	}
 }
 
 // Notify broadcasts the latest State to all active SSE subscribers without blocking.
@@ -1035,6 +1085,7 @@ func (b *Bridge) ConnectHR(id string) (State, error) {
 
 	b.mu.Lock()
 	b.hrStreamCancel = cancel
+	b.lastEKGAt = time.Time{}
 	cp := dev
 	b.hrDev = &cp
 	b.cfg.HRDeviceID = dev.ID
@@ -1053,6 +1104,23 @@ func (b *Bridge) ConnectHR(id string) (State, error) {
 	}
 
 	go b.runHRStream(connCtx, gen, dev, ch)
+
+	if ekgSrc, ok := hrSource.(domain.EKGSource); ok {
+		ekgCh := ekgSrc.EKG()
+		go func() {
+			for {
+				select {
+				case <-connCtx.Done():
+					return
+				case pkt, ok := <-ekgCh:
+					if !ok {
+						return
+					}
+					b.PublishEKG(pkt)
+				}
+			}
+		}()
+	}
 
 	if syncFn != nil {
 		syncFn(&cp, nil, cfg, nil)
@@ -1112,7 +1180,32 @@ func (b *Bridge) ReconnectHR() (State, error) {
 	return b.ConnectHR(dev.ID)
 }
 
+func (b *Bridge) startEKGPump(connCtx context.Context) {
+	b.mu.RLock()
+	hrSource := b.hrSource
+	b.mu.RUnlock()
+	ekgSrc, ok := hrSource.(domain.EKGSource)
+	if !ok {
+		return
+	}
+	ekgCh := ekgSrc.EKG()
+	go func() {
+		for {
+			select {
+			case <-connCtx.Done():
+				return
+			case pkt, ok := <-ekgCh:
+				if !ok {
+					return
+				}
+				b.PublishEKG(pkt)
+			}
+		}
+	}()
+}
+
 func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRDevice, ch <-chan domain.HRReading) {
+	b.startEKGPump(connCtx)
 	for {
 		select {
 		case <-connCtx.Done():
@@ -1279,6 +1372,7 @@ func (b *Bridge) SelectFan(id string) (State, error) {
 	if loop != nil {
 		loop.SetFan(ctx, fanCtrl)
 	}
+
 	if syncFn != nil {
 		syncFn(nil, &cp, cfg, fanCtrl)
 	}
