@@ -151,7 +151,7 @@ func (r *Recorder) startLocked(snap control.Snapshot, meta SessionMeta) error {
 		Curve:         meta.Curve,
 	}
 	if err := writeJSONLine(w, hdr); err != nil {
-		f.Close()
+		_ = f.Close()
 		_ = os.Remove(path)
 		return fmt.Errorf("write workout header: %w", err)
 	}

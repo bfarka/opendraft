@@ -103,7 +103,7 @@ func run(args []string) error {
 	}
 	workoutStore := workout.NewStore(workoutsDir)
 	workoutRec := workout.NewRecorder(workoutStore)
-	defer workoutRec.Close()
+	defer func() { _ = workoutRec.Close() }()
 
 	webAddr, err := resolveWebAddr(cfg.WebPort, *webAddrFlag, webAddrSet, *webPortFlag, webPortSet)
 	if err != nil {
