@@ -19,3 +19,4 @@ Use [`_template.md`](_template.md) when adding a new feature (`NNN-short-name.md
 | 009 | Shelly Leading-Edge Mode Protection | Implemented | [009-shelly-leading-edge.md](009-shelly-leading-edge.md) |
 | 010 | ANT+ Heart Rate Source | Implemented | [010-ant-plus-hr-source.md](010-ant-plus-hr-source.md) |
 | 011 | Linux Release Binaries on GitHub Releases | Implemented | [011-release-binaries.md](011-release-binaries.md) |
+| 009 | On-Demand Dynatrace OTel Ingestion | Implemented | [009-dynatrace-otel-ingestion.md](009-dynatrace-otel-ingestion.md) |

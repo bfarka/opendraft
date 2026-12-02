@@ -7,7 +7,8 @@ import (
 )
 
 const (
-	syncByte byte = 0xA4
+	syncByte           byte = 0xA4
+	maxFramePayloadLen      = 255
 
 	// ANT+ message IDs
 	msgChannelEventOrResponse byte = 0x40
@@ -142,6 +143,11 @@ func (d *FrameDecoder) Feed(data []byte) []Frame {
 			break
 		}
 		length := int(d.buf[1])
+		if length > maxFramePayloadLen {
+			// Invalid payload size: advance past sync byte and resynchronize.
+			d.buf = d.buf[1:]
+			continue
+		}
 		totalLen := length + 4
 		if len(d.buf) < totalLen {
 			break
