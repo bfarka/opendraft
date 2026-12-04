@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.15.1](https://github.com/bfarka/opendraft/compare/v1.15.0...v1.15.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **web:** reset EKGActive when switching or reconnecting HR sensors ([f915b67](https://github.com/bfarka/opendraft/commit/f915b675a64c614214dfd45900242a9baf708d59))
+* **web:** reset EKGActive when switching or reconnecting HR sensors ([52f9a3a](https://github.com/bfarka/opendraft/commit/52f9a3a90a6b41175a08f90d5c7f32f005099c4d))
+
 ## [1.15.0](https://github.com/bfarka/opendraft/compare/v1.14.2...v1.15.0) (2026-12-04)
 
 
