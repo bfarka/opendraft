@@ -184,7 +184,7 @@ func scanAndTruncateWorkout(path string) (scannedWorkout, error) {
 			trimmed := strings.TrimSpace(string(lineBytes))
 			offset += int64(len(lineBytes))
 
-			if !hasNewline {
+			if !hasNewline && trimmed == "" {
 				// Partial trailing line without newline (crash mid-write).
 				break
 			}
