@@ -117,24 +117,31 @@ func (s *Source) ConnectWithEKG(ctx context.Context, deviceID string) (<-chan do
 		return nil, nil, errors.New("multi: no heart rate sources configured")
 	}
 
-	target, strippedID := s.resolveTarget(deviceID)
-	s.mu.Lock()
-	s.active = target
-	s.mu.Unlock()
+		target, strippedID := s.resolveTarget(deviceID)
 
-	if ec, ok := target.(domain.EKGConnecter); ok {
-		return ec.ConnectWithEKG(ctx, strippedID)
-	}
-	ch, err := target.Connect(ctx, strippedID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if ekgSrc, ok := target.(domain.EKGSource); ok {
-		return ch, ekgSrc.EKG(), nil
-	}
-	closedEKG := make(chan domain.EKGPacket)
-	close(closedEKG)
-	return ch, closedEKG, nil
+		if ec, ok := target.(domain.EKGConnecter); ok {
+			ch, ekgCh, err := ec.ConnectWithEKG(ctx, strippedID)
+			if err != nil {
+				return nil, nil, err
+			}
+			s.mu.Lock()
+			s.active = target
+			s.mu.Unlock()
+			return ch, ekgCh, nil
+		}
+		ch, err := target.Connect(ctx, strippedID)
+		if err != nil {
+			return nil, nil, err
+		}
+		s.mu.Lock()
+		s.active = target
+		s.mu.Unlock()
+		if ekgSrc, ok := target.(domain.EKGSource); ok {
+			return ch, ekgSrc.EKG(), nil
+		}
+		closedEKG := make(chan domain.EKGPacket)
+		close(closedEKG)
+		return ch, closedEKG, nil
 }
 
 func (s *Source) resolveTarget(deviceID string) (domain.HeartRateSource, string) {

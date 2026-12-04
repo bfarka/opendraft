@@ -75,9 +75,13 @@ func (m Model) updateCurveEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			WindowSeconds: winSec,
 			Percentile:    pct,
 		}
+		if err := app.ValidateCurve(curve); err != nil {
+			m.errMsg = "Invalid values (BPM 40-240, Fan 0-100%, Window 10-600s, P 1-100%)"
+			return m, nil
+		}
 		nextCfg, err := app.ApplyCurve(m.ctx, m.loop, m.cfgPath, m.cfg, curve)
 		if err != nil {
-			m.errMsg = "Invalid values (BPM 40-240, Fan 0-100%, Window 10-600s, P 1-100%)"
+			m.errMsg = fmt.Sprintf("Save/apply curve failed: %v", err)
 			return m, nil
 		}
 		m.cfg = nextCfg

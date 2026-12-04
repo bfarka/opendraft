@@ -46,6 +46,7 @@ func TestLoopStartStopAutoRateLimitingManualAndTimeout(t *testing.T) {
 	}
 
 	// Start applies current target speed immediately (15% for 110 bpm <= 120).
+	defer loop.Close()
 	loop.Start(ctx)
 	loop.WaitIdle()
 	snap = loop.State()

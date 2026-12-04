@@ -116,6 +116,7 @@ func TestWebUIServesIndexAndAPIState(t *testing.T) {
 
 func TestAPIControlsAndValidation(t *testing.T) {
 	bridge, loop, _, cfgPath := newTestBridge(t)
+	defer loop.Close()
 	h := NewHandler(bridge)
 
 	doPost := func(path, body string) *httptest.ResponseRecorder {

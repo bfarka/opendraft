@@ -76,6 +76,7 @@ func TestDiscoveryToDashboardAndManualOverride(t *testing.T) {
 	// Manual +5% increases speed from 15% (entry speed on Start) to 20% and switches to MANUAL.
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'+'}})
 	m = next.(Model)
+	defer m.loop.Close()
 	m.loop.WaitIdle()
 	snap := m.loop.State()
 	if snap.Mode != control.ModeManual || snap.AppliedSpeed != 20 || fan.speed != 20 {
