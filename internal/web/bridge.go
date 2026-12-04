@@ -13,6 +13,7 @@ import (
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
 	"github.com/bfarka/opendraft/internal/logging"
+	"github.com/bfarka/opendraft/internal/state"
 	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
 	"github.com/bfarka/opendraft/internal/workout"
@@ -94,6 +95,7 @@ type State struct {
 	HRConnected         bool             `json:"hr_connected"`
 	EKGActive           bool             `json:"ekg_active"`
 	LastHRAt            *time.Time       `json:"last_hr_at,omitempty"`
+	ManualSpeed         int              `json:"manual_speed"`
 	PowerWatts          int              `json:"power_watts"`
 	CadenceRPM          int              `json:"cadence_rpm"`
 	TrainerConnected    bool             `json:"trainer_connected"`
@@ -151,6 +153,9 @@ type Bridge struct {
 	errMsg              string
 	workoutStore        *workout.Store
 	workoutRec          *workout.Recorder
+	statePath           string
+	lastSavedSpeed      int
+	lastStateSaveAt     time.Time
 	subs                map[chan State]struct{}
 	ekgSubs             map[chan domain.EKGPacket]struct{}
 }
@@ -238,6 +243,90 @@ func (b *Bridge) WorkoutStore() *workout.Store {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.workoutStore
+}
+
+// SetStatePath configures the path where runtime state (state.json) is persisted.
+func (b *Bridge) SetStatePath(path string) {
+	b.mu.Lock()
+	b.statePath = path
+	b.mu.Unlock()
+}
+
+// SyncWorkout synchronizes the workout recorder with the current control loop state.
+func (b *Bridge) SyncWorkout() {
+	b.syncWorkout()
+}
+
+// ResumeWorkout attempts to resume an incomplete workout by ID within maxGap.
+func (b *Bridge) ResumeWorkout(id string, maxGap time.Duration) (bool, error) {
+	b.mu.RLock()
+	rec := b.workoutRec
+	b.mu.RUnlock()
+	if rec == nil || id == "" {
+		return false, nil
+	}
+	snap, meta := b.workoutState()
+	return rec.Resume(id, snap, meta, maxGap)
+}
+
+// PersistState writes the current fan and active workout state to state.json.
+// When force is false, it only writes in AUTO mode when target_speed changed by >= 5%
+// or at least 15s have elapsed since the last save with a speed change.
+func (b *Bridge) PersistState(force bool) {
+	b.mu.Lock()
+	statePath := b.statePath
+	loop := b.loop
+	rec := b.workoutRec
+	lastSpeed := b.lastSavedSpeed
+	lastAt := b.lastStateSaveAt
+	b.mu.Unlock()
+
+	if statePath == "" || loop == nil {
+		return
+	}
+
+	snap := loop.State()
+	now := time.Now().UTC()
+
+	if !force {
+		if !snap.Running || snap.Mode != control.ModeAuto {
+			return
+		}
+		delta := snap.TargetSpeed - lastSpeed
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta < 5 && (snap.TargetSpeed == lastSpeed || now.Sub(lastAt) < 15*time.Second) {
+			return
+		}
+	}
+
+	st := state.RuntimeState{
+		Version: state.CurrentVersion,
+		Fan: state.FanState{
+			Running:     snap.Running,
+			Mode:        string(snap.Mode),
+			ManualSpeed: snap.ManualSpeed,
+			LastSpeed:   snap.TargetSpeed,
+			UpdatedAt:   now,
+		},
+		UpdatedAt: now,
+	}
+	if rec != nil {
+		if active, ok := rec.Active(); ok {
+			st.ActiveWorkout = &state.ActiveWorkoutState{
+				ID:        active.ID,
+				StartedAt: active.StartedAt,
+			}
+		}
+	}
+
+	if err := state.Save(statePath, st); err == nil {
+		b.mu.Lock()
+		b.lastSavedSpeed = snap.TargetSpeed
+		b.lastStateSaveAt = now
+		b.mu.Unlock()
+	}
 }
 
 func (b *Bridge) workoutState() (control.Snapshot, workout.SessionMeta) {
@@ -474,6 +563,7 @@ func (b *Bridge) Snapshot() State {
 		s.WindowCount = snap.WindowCount
 		s.WindowSeconds = snap.WindowSeconds
 		s.Percentile = snap.Percentile
+		s.ManualSpeed = snap.ManualSpeed
 		s.TargetSpeed = snap.TargetSpeed
 		s.AppliedSpeed = snap.AppliedSpeed
 		s.HRConnected = snap.HRConnected
@@ -571,6 +661,7 @@ func (b *Bridge) PublishEKG(pkt domain.EKGPacket) {
 // Notify broadcasts the latest State to all active SSE subscribers without blocking.
 func (b *Bridge) Notify() {
 	b.syncWorkout()
+	b.PersistState(false)
 	b.mu.RLock()
 	hasSubs := len(b.subs) > 0
 	b.mu.RUnlock()
@@ -601,6 +692,7 @@ func (b *Bridge) Start() State {
 		loop.Start(ctx)
 	}
 	b.syncWorkout()
+	b.PersistState(true)
 	b.Notify()
 	return b.Snapshot()
 }
@@ -616,6 +708,7 @@ func (b *Bridge) Stop() State {
 		loop.Stop(ctx)
 	}
 	b.syncWorkout()
+	b.PersistState(true)
 	b.Notify()
 	return b.Snapshot()
 }
@@ -633,6 +726,7 @@ func (b *Bridge) SetMode(mode control.Mode) (State, error) {
 	if loop != nil {
 		loop.SetMode(ctx, mode)
 	}
+	b.PersistState(true)
 	b.Notify()
 	return b.Snapshot(), nil
 }
@@ -650,6 +744,7 @@ func (b *Bridge) SetManualSpeed(speed int) (State, error) {
 	if loop != nil {
 		loop.SetManualSpeed(ctx, speed)
 	}
+	b.PersistState(true)
 	b.Notify()
 	return b.Snapshot(), nil
 }

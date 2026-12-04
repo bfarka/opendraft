@@ -12,6 +12,7 @@
     appliedSpeed: $('applied-speed'),
     targetSpeed: $('target-speed'),
     fanGaugeFill: $('fan-gauge-fill'),
+    fanStatusHint: $('fan-status-hint'),
     modeAutoBtn: $('mode-auto-btn'),
     modeManualBtn: $('mode-manual-btn'),
     manualSlider: $('manual-slider'),
@@ -213,6 +214,15 @@
     els.targetSpeed.textContent = `${st.target_speed}%`;
     els.fanGaugeFill.style.width = `${Math.max(0, Math.min(100, st.applied_speed))}%`;
 
+    if (els.fanStatusHint) {
+      if (st.running && st.mode === 'AUTO' && !st.hr_connected && st.target_speed > 0) {
+        els.fanStatusHint.hidden = false;
+        els.fanStatusHint.textContent = 'Holding last speed while HR reconnects…';
+      } else {
+        els.fanStatusHint.hidden = true;
+      }
+    }
+
     if (!sliderDragging) {
       els.manualSlider.value = String(st.target_speed);
       els.manualSliderVal.textContent = `${st.target_speed}%`;
@@ -266,10 +276,19 @@
       els.lastHrAge.textContent = '—';
     }
 
-    const errText = st.last_err || st.err_msg || '';
-    if (errText) {
+    if (st.last_err) {
       els.alertBanner.hidden = false;
-      els.alertBanner.textContent = errText;
+      if (st.running) {
+        els.alertBanner.className = 'alert alert-warn';
+        els.alertBanner.textContent = `Fan dimmer unreachable — retrying… (${st.last_err})`;
+      } else {
+        els.alertBanner.className = 'alert';
+        els.alertBanner.textContent = st.last_err;
+      }
+    } else if (st.err_msg) {
+      els.alertBanner.hidden = false;
+      els.alertBanner.className = 'alert';
+      els.alertBanner.textContent = st.err_msg;
     } else {
       els.alertBanner.hidden = true;
     }

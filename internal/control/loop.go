@@ -19,6 +19,13 @@ const (
 	ModeManual Mode = "MANUAL"
 )
 
+// RestoredState holds persisted fan control state to seed a Loop on startup.
+type RestoredState struct {
+	Mode        Mode
+	ManualSpeed int
+	LastSpeed   int
+}
+
 // Snapshot is a point-in-time view of the control loop state.
 type Snapshot struct {
 	Running       bool
@@ -28,6 +35,7 @@ type Snapshot struct {
 	WindowSeconds int
 	Percentile    int
 	LastHRAt      time.Time
+	ManualSpeed   int
 	TargetSpeed   int
 	AppliedSpeed  int
 	Mode          Mode
@@ -37,43 +45,51 @@ type Snapshot struct {
 
 // Loop coordinates HR readings, speed mapping, rate-limiting, manual overrides, and disconnect safety.
 type Loop struct {
-	mapper      domain.SpeedMapper
-	fan         domain.FanController
-	minInterval time.Duration
-	minDelta    int
-	hrTimeout   time.Duration
-	nowFn       func() time.Time
-	telemetry   *telemetry.Manager
+	mapper        domain.SpeedMapper
+	fan           domain.FanController
+	minInterval   time.Duration
+	minDelta      int
+	hrTimeout     time.Duration
+	hrGracePeriod time.Duration
+	retryInterval time.Duration
+	nowFn         func() time.Time
+	telemetry     *telemetry.Manager
 
-	mu           sync.Mutex
-	running      bool
-	mode         Mode
-	bpm          uint8
-	effectiveBPM uint8
-	window       *HRWindow
-	percentile   int
-	lastHRAt     time.Time
-	hrConnected  bool
-	manualSpeed  int
-	targetSpeed  int
-	appliedSpeed int
-	lastSentAt   time.Time
-	hasSent      bool
-	lastErr      string
+	mu              sync.Mutex
+	running         bool
+	mode            Mode
+	bpm             uint8
+	effectiveBPM    uint8
+	window          *HRWindow
+	percentile      int
+	lastHRAt        time.Time
+	hrConnected     bool
+	manualSpeed     int
+	restoredSpeed   int
+	holdingRestored bool
+	hrGraceUntil    time.Time
+	targetSpeed     int
+	appliedSpeed    int
+	lastSentAt      time.Time
+	lastAttemptAt   time.Time
+	hasSent         bool
+	lastErr         string
 }
 
 // NewLoop creates a Loop with sensible rate-limiting and timeout defaults.
 func NewLoop(mapper domain.SpeedMapper, fan domain.FanController) *Loop {
 	return &Loop{
-		mapper:      mapper,
-		fan:         fan,
-		minInterval: 500 * time.Millisecond,
-		minDelta:    2,
-		hrTimeout:   10 * time.Second,
-		nowFn:       time.Now,
-		mode:        ModeAuto,
-		window:      NewHRWindow(120),
-		percentile:  80,
+		mapper:        mapper,
+		fan:           fan,
+		minInterval:   500 * time.Millisecond,
+		minDelta:      2,
+		hrTimeout:     10 * time.Second,
+		hrGracePeriod: 45 * time.Second,
+		retryInterval: 3 * time.Second,
+		nowFn:         time.Now,
+		mode:          ModeAuto,
+		window:        NewHRWindow(120),
+		percentile:    80,
 	}
 }
 
@@ -91,6 +107,23 @@ func (l *Loop) SetTelemetry(t *telemetry.Manager) {
 	l.mu.Unlock()
 }
 
+// Restore seeds the loop with persisted mode, manual speed, and last target speed
+// prior to starting. In AUTO mode, if Start is called before HR reconnects,
+// LastSpeed is held for the HR reconnect grace period.
+func (l *Loop) Restore(st RestoredState) Snapshot {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if st.Mode == ModeAuto || st.Mode == ModeManual {
+		l.mode = st.Mode
+	}
+	l.manualSpeed = clampPercent(st.ManualSpeed)
+	l.restoredSpeed = clampPercent(st.LastSpeed)
+	if l.mode == ModeManual && !l.running {
+		l.targetSpeed = l.manualSpeed
+	}
+	return l.snapshotLocked()
+}
+
 // Start enables fan control and immediately turns the fan on.
 func (l *Loop) Start(ctx context.Context) Snapshot {
 	l.mu.Lock()
@@ -99,10 +132,23 @@ func (l *Loop) Start(ctx context.Context) Snapshot {
 		eff := l.effectiveHRLocked()
 		if l.hrConnected && eff > 0 {
 			l.targetSpeed = clampPercent(l.mapper.Map(eff))
+			l.holdingRestored = false
+			l.hrGraceUntil = time.Time{}
+			l.restoredSpeed = 0
+		} else if !l.hrConnected && l.restoredSpeed > 0 {
+			l.targetSpeed = l.restoredSpeed
+			l.holdingRestored = true
+			l.hrGraceUntil = l.nowFn().Add(l.hrGracePeriod)
+			l.restoredSpeed = 0
 		} else if l.mapper != nil {
 			l.targetSpeed = clampPercent(l.mapper.Map(1))
+			l.holdingRestored = false
+			l.hrGraceUntil = time.Time{}
 		}
 	} else {
+		l.holdingRestored = false
+		l.hrGraceUntil = time.Time{}
+		l.restoredSpeed = 0
 		if l.manualSpeed == 0 && l.mapper != nil {
 			l.manualSpeed = clampPercent(l.mapper.Map(1))
 		}
@@ -122,6 +168,9 @@ func (l *Loop) Start(ctx context.Context) Snapshot {
 func (l *Loop) Stop(ctx context.Context) Snapshot {
 	l.mu.Lock()
 	l.running = false
+	l.holdingRestored = false
+	l.hrGraceUntil = time.Time{}
+	l.restoredSpeed = 0
 	l.targetSpeed = 0
 	l.maybeApplyLocked(ctx, true)
 	snap := l.snapshotLocked()
@@ -197,6 +246,9 @@ func (l *Loop) HandleHR(ctx context.Context, r domain.HRReading) Snapshot {
 	l.bpm = r.BPM
 	l.lastHRAt = ts
 	l.hrConnected = true
+	l.holdingRestored = false
+	l.hrGraceUntil = time.Time{}
+	l.restoredSpeed = 0
 	l.window.Add(r.BPM, ts)
 	l.effectiveBPM = l.window.Percentile(l.percentile)
 	if l.mode == ModeAuto {
@@ -215,7 +267,12 @@ func (l *Loop) SetMode(ctx context.Context, mode Mode) Snapshot {
 	l.mu.Lock()
 	prev := l.mode
 	l.mode = mode
-	if mode == ModeAuto && l.hrConnected {
+	if mode == ModeManual {
+		l.holdingRestored = false
+		l.hrGraceUntil = time.Time{}
+	} else if mode == ModeAuto && l.hrConnected {
+		l.holdingRestored = false
+		l.hrGraceUntil = time.Time{}
 		l.targetSpeed = clampPercent(l.mapper.Map(l.effectiveHRLocked()))
 		if l.running {
 			l.maybeApplyLocked(ctx, true)
@@ -234,6 +291,8 @@ func (l *Loop) SetMode(ctx context.Context, mode Mode) Snapshot {
 func (l *Loop) SetManualSpeed(ctx context.Context, percent int) Snapshot {
 	l.mu.Lock()
 	l.mode = ModeManual
+	l.holdingRestored = false
+	l.hrGraceUntil = time.Time{}
 	l.manualSpeed = clampPercent(percent)
 	l.targetSpeed = l.manualSpeed
 	if l.running {
@@ -244,7 +303,8 @@ func (l *Loop) SetManualSpeed(ctx context.Context, percent int) Snapshot {
 	return snap
 }
 
-// CheckTimeout verifies whether the HR stream has gone stale and turns the fan off in AUTO mode.
+// CheckTimeout verifies whether the HR stream has gone stale (or the startup
+// restored-speed grace period has expired) and drops the fan to 0% in AUTO mode.
 func (l *Loop) CheckTimeout(ctx context.Context) Snapshot {
 	l.mu.Lock()
 	now := l.nowFn()
@@ -261,6 +321,11 @@ func (l *Loop) CheckTimeout(ctx context.Context) Snapshot {
 				l.maybeApplyLocked(ctx, true)
 			}
 		}
+	} else if l.running && l.mode == ModeAuto && !l.hrConnected && l.holdingRestored && !l.hrGraceUntil.IsZero() && !now.Before(l.hrGraceUntil) {
+		l.holdingRestored = false
+		l.hrGraceUntil = time.Time{}
+		l.targetSpeed = 0
+		l.maybeApplyLocked(ctx, true)
 	}
 	snap := l.snapshotLocked()
 	tel := l.telemetry
@@ -269,6 +334,25 @@ func (l *Loop) CheckTimeout(ctx context.Context) Snapshot {
 		tel.LogEvent(ctx, otellog.SeverityWarn, "hr_timeout", "Heart rate stream timed out")
 	}
 	return snap
+}
+
+// Reconcile retries applying the target speed with backoff whenever the loop is running
+// and the previous fan command failed or has not yet succeeded.
+func (l *Loop) Reconcile(ctx context.Context) Snapshot {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.running || l.fan == nil {
+		return l.snapshotLocked()
+	}
+	if l.lastErr == "" && l.hasSent {
+		return l.snapshotLocked()
+	}
+	now := l.nowFn()
+	if !l.lastAttemptAt.IsZero() && now.Sub(l.lastAttemptAt) < l.retryInterval {
+		return l.snapshotLocked()
+	}
+	l.maybeApplyLocked(ctx, true)
+	return l.snapshotLocked()
 }
 
 func (l *Loop) maybeApplyLocked(ctx context.Context, force bool) {
@@ -293,6 +377,7 @@ func (l *Loop) maybeApplyLocked(ctx context.Context, force bool) {
 		}
 	}
 
+	l.lastAttemptAt = now
 	var err error
 	if l.targetSpeed == 0 {
 		err = l.fan.Off(ctx)
@@ -328,6 +413,7 @@ func (l *Loop) snapshotLocked() Snapshot {
 		WindowSeconds: l.window.Capacity(),
 		Percentile:    l.percentile,
 		LastHRAt:      l.lastHRAt,
+		ManualSpeed:   l.manualSpeed,
 		TargetSpeed:   l.targetSpeed,
 		AppliedSpeed:  l.appliedSpeed,
 		Mode:          l.mode,

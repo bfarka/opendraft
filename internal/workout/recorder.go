@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,17 +35,18 @@ type Recorder struct {
 	nowFn       func() time.Time
 	stateFn     func() (control.Snapshot, SessionMeta)
 
-	mu        sync.Mutex
-	active    bool
-	id        string
-	filePath  string
-	file      *os.File
-	writer    *bufio.Writer
-	startedAt time.Time
-	samples   int
-	acc       *statsAccumulator
-	stopTick  chan struct{}
-	tickDone  chan struct{}
+	mu         sync.Mutex
+	active     bool
+	id         string
+	filePath   string
+	file       *os.File
+	writer     *bufio.Writer
+	startedAt  time.Time
+	samples    int
+	maxElapsed int
+	acc        *statsAccumulator
+	stopTick   chan struct{}
+	tickDone   chan struct{}
 }
 
 // NewRecorder creates a Recorder writing to store.
@@ -79,6 +81,9 @@ func (r *Recorder) Active() (ActiveSession, bool) {
 		return ActiveSession{}, false
 	}
 	elapsed := int(r.nowFn().Sub(r.startedAt).Seconds())
+	if elapsed < r.maxElapsed {
+		elapsed = r.maxElapsed
+	}
 	if elapsed < 0 {
 		elapsed = 0
 	}
@@ -172,6 +177,103 @@ func (r *Recorder) Close() error {
 	return r.stopLocked()
 }
 
+// Detach stops the recording tick loop, flushes buffered samples, and closes the file
+// without writing a Summary record or deleting short files, leaving the workout resumable.
+func (r *Recorder) Detach() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.stopTickLocked()
+	if !r.active {
+		return nil
+	}
+
+	f := r.file
+	w := r.writer
+	r.resetLocked()
+
+	var err error
+	if w != nil {
+		if flushErr := w.Flush(); flushErr != nil {
+			err = fmt.Errorf("flush workout on detach: %w", flushErr)
+		}
+	}
+	if f != nil {
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("close workout on detach: %w", closeErr)
+		}
+	}
+	return err
+}
+
+// Resume reopens an unclosed workout JSONL file if it is within maxGap of its last sample.
+// Any crash-corrupted partial trailing line is truncated. If a Summary record is already present,
+// Resume returns (false, nil). If the gap exceeds maxGap, the workout is finalized as incomplete
+// and Resume returns (false, nil).
+func (r *Recorder) Resume(id string, snap control.Snapshot, meta SessionMeta, maxGap time.Duration) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.store == nil {
+		return false, nil
+	}
+	if r.active {
+		return false, errors.New("recorder already active")
+	}
+
+	path, err := r.store.filePath(id)
+	if err != nil {
+		return false, err
+	}
+
+	scanned, err := scanAndTruncateWorkout(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("scan workout %q for resume: %w", id, err)
+	}
+	if !scanned.hasHeader || scanned.hasSummary {
+		return false, nil
+	}
+
+	lastTS := scanned.lastTS
+	if lastTS.IsZero() {
+		lastTS = scanned.header.StartedAt
+	}
+
+	now := r.nowFn().UTC()
+	gap := now.Sub(lastTS)
+	if gap < 0 {
+		// Guard against NTP / clock backward jumps making a valid session look stale.
+		gap = 0
+	}
+	if maxGap > 0 && gap > maxGap {
+		if err := r.store.FinalizeIncomplete(id, lastTS); err != nil {
+			return false, fmt.Errorf("finalize stale workout %q: %w", id, err)
+		}
+		return false, nil
+	}
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return false, fmt.Errorf("reopen workout %q for append: %w", id, err)
+	}
+
+	r.active = true
+	r.id = id
+	r.filePath = path
+	r.file = f
+	r.writer = bufio.NewWriter(f)
+	r.startedAt = scanned.header.StartedAt
+	r.samples = scanned.samples
+	r.maxElapsed = scanned.maxElapsed
+	r.acc = scanned.acc
+
+	r.startTickLoopLocked()
+	return true, nil
+}
+
 func (r *Recorder) startLocked(snap control.Snapshot, meta SessionMeta) error {
 	if r.store == nil {
 		return nil
@@ -213,6 +315,7 @@ func (r *Recorder) startLocked(snap control.Snapshot, meta SessionMeta) error {
 	r.writer = w
 	r.startedAt = now
 	r.samples = 0
+	r.maxElapsed = 0
 	r.acc = newStatsAccumulator()
 
 	if err := r.writeSampleLocked(snap, meta); err != nil {
@@ -220,6 +323,12 @@ func (r *Recorder) startLocked(snap control.Snapshot, meta SessionMeta) error {
 		return err
 	}
 
+	r.startTickLoopLocked()
+
+	return nil
+}
+
+func (r *Recorder) startTickLoopLocked() {
 	if r.stateFn != nil && r.sampleEvery > 0 {
 		stopCh := make(chan struct{})
 		doneCh := make(chan struct{})
@@ -229,8 +338,6 @@ func (r *Recorder) startLocked(snap control.Snapshot, meta SessionMeta) error {
 		stateFn := r.stateFn
 		go r.tickLoop(interval, stateFn, stopCh, doneCh)
 	}
-
-	return nil
 }
 
 func (r *Recorder) tickLoop(interval time.Duration, stateFn func() (control.Snapshot, SessionMeta), stopCh <-chan struct{}, doneCh chan<- struct{}) {
@@ -263,9 +370,13 @@ func (r *Recorder) tickLoop(interval time.Duration, stateFn func() (control.Snap
 func (r *Recorder) writeSampleLocked(snap control.Snapshot, meta SessionMeta) error {
 	now := r.nowFn().UTC()
 	elapsed := int(now.Sub(r.startedAt).Seconds())
+	if elapsed < r.maxElapsed {
+		elapsed = r.maxElapsed
+	}
 	if elapsed < 0 {
 		elapsed = 0
 	}
+	r.maxElapsed = elapsed
 	metrics := MetricsFromSnapshot(snap, meta.ExtraMetrics)
 	smp := Sample{
 		Type:        RecordSample,
@@ -286,7 +397,7 @@ func (r *Recorder) writeSampleLocked(snap control.Snapshot, meta SessionMeta) er
 	return nil
 }
 
-func (r *Recorder) stopLocked() error {
+func (r *Recorder) stopTickLocked() {
 	stopCh := r.stopTick
 	doneCh := r.tickDone
 	r.stopTick = nil
@@ -301,6 +412,21 @@ func (r *Recorder) stopLocked() error {
 			r.mu.Lock()
 		}
 	}
+}
+
+func (r *Recorder) resetLocked() {
+	r.active = false
+	r.id = ""
+	r.filePath = ""
+	r.file = nil
+	r.writer = nil
+	r.acc = nil
+	r.samples = 0
+	r.maxElapsed = 0
+}
+
+func (r *Recorder) stopLocked() error {
+	r.stopTickLocked()
 	if !r.active {
 		return nil
 	}
@@ -329,14 +455,9 @@ func (r *Recorder) finalizeLocked() error {
 	minDur := r.minDuration
 	acc := r.acc
 	sampleCount := r.samples
+	maxElapsed := r.maxElapsed
 
-	r.active = false
-	r.id = ""
-	r.filePath = ""
-	r.file = nil
-	r.writer = nil
-	r.acc = nil
-	r.samples = 0
+	r.resetLocked()
 
 	if dur < minDur {
 		if f != nil {
@@ -348,10 +469,15 @@ func (r *Recorder) finalizeLocked() error {
 		return nil
 	}
 
+	durSec := int(dur.Seconds())
+	if durSec < maxElapsed {
+		durSec = maxElapsed
+	}
+
 	summary := Summary{
 		Type:        RecordSummary,
 		EndedAt:     now,
-		DurationSec: int(dur.Seconds()),
+		DurationSec: durSec,
 		SampleCount: sampleCount,
 		Stats:       acc.Summary(),
 	}
@@ -379,13 +505,7 @@ func (r *Recorder) abortLocked() error {
 	}
 	f := r.file
 	path := r.filePath
-	r.active = false
-	r.id = ""
-	r.filePath = ""
-	r.file = nil
-	r.writer = nil
-	r.acc = nil
-	r.samples = 0
+	r.resetLocked()
 	if f != nil {
 		_ = f.Close()
 	}

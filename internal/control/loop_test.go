@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -189,5 +190,157 @@ func TestLoopSettersAndHistory(t *testing.T) {
 	}
 	if s := loop.SetWindowConfig(ctx, 60, 150); s.Percentile != 100 {
 		t.Fatalf("SetWindowConfig(150) percentile = %d, want 100", s.Percentile)
+	}
+}
+
+type flakyFan struct {
+	failRemaining int
+	speeds        []int
+}
+
+func (f *flakyFan) SetSpeed(_ context.Context, percent int) error {
+	if f.failRemaining > 0 {
+		f.failRemaining--
+		return errors.New("dial tcp: connection refused")
+	}
+	f.speeds = append(f.speeds, percent)
+	return nil
+}
+
+func (f *flakyFan) Off(_ context.Context) error {
+	if f.failRemaining > 0 {
+		f.failRemaining--
+		return errors.New("dial tcp: connection refused")
+	}
+	f.speeds = append(f.speeds, 0)
+	return nil
+}
+
+func (f *flakyFan) Info() domain.FanDevice {
+	return domain.FanDevice{ID: "flaky-fan", Name: "Flaky Fan"}
+}
+
+func TestLoopRestoreAndGracePeriod(t *testing.T) {
+	tests := []struct {
+		name           string
+		restore        RestoredState
+		start          bool
+		hrAfter        *uint8
+		advanceBefore  time.Duration
+		wantMode       Mode
+		wantManual     int
+		wantTarget     int
+		wantApplied    int
+		wantAfterCheck int
+	}{
+		{
+			name:        "stopped manual restore preserves mode and manual speed",
+			restore:     RestoredState{Mode: ModeManual, ManualSpeed: 55, LastSpeed: 55},
+			start:       false,
+			wantMode:    ModeManual,
+			wantManual:  55,
+			wantTarget:  55,
+			wantApplied: 0,
+		},
+		{
+			name:           "running manual restore applies manual speed immediately",
+			restore:        RestoredState{Mode: ModeManual, ManualSpeed: 65, LastSpeed: 65},
+			start:          true,
+			wantMode:       ModeManual,
+			wantManual:     65,
+			wantTarget:     65,
+			wantApplied:    65,
+			wantAfterCheck: 65,
+		},
+		{
+			name:           "running auto restore holds last speed during grace then drops to 0",
+			restore:        RestoredState{Mode: ModeAuto, ManualSpeed: 40, LastSpeed: 72},
+			start:          true,
+			advanceBefore:  46 * time.Second,
+			wantMode:       ModeAuto,
+			wantManual:     40,
+			wantTarget:     72,
+			wantApplied:    72,
+			wantAfterCheck: 0,
+		},
+		{
+			name:           "running auto restore transitions to HR control on HandleHR",
+			restore:        RestoredState{Mode: ModeAuto, ManualSpeed: 40, LastSpeed: 72},
+			start:          true,
+			hrAfter:        func() *uint8 { v := uint8(160); return &v }(),
+			advanceBefore:  1 * time.Second,
+			wantMode:       ModeAuto,
+			wantManual:     40,
+			wantTarget:     72,
+			wantApplied:    72,
+			wantAfterCheck: 100,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+			fan := &fakeFan{}
+			loop := NewLoop(LinearMapper{MinHR: 120, MaxHR: 160, MinSpeed: 20, MaxSpeed: 100}, fan)
+			loop.nowFn = func() time.Time { return now }
+			loop.hrGracePeriod = 45 * time.Second
+			ctx := context.Background()
+
+			snap := loop.Restore(tc.restore)
+			if tc.start {
+				snap = loop.Start(ctx)
+			}
+			if snap.Mode != tc.wantMode || snap.ManualSpeed != tc.wantManual || snap.TargetSpeed != tc.wantTarget || snap.AppliedSpeed != tc.wantApplied {
+				t.Fatalf("initial snap = %+v, want mode=%s manual=%d target=%d applied=%d",
+					snap, tc.wantMode, tc.wantManual, tc.wantTarget, tc.wantApplied)
+			}
+
+			if tc.start {
+				now = now.Add(tc.advanceBefore)
+				if tc.hrAfter != nil {
+					loop.HandleHR(ctx, domain.HRReading{BPM: *tc.hrAfter, Timestamp: now})
+				}
+				after := loop.CheckTimeout(ctx)
+				if after.TargetSpeed != tc.wantAfterCheck || after.AppliedSpeed != tc.wantAfterCheck {
+					t.Fatalf("after CheckTimeout = %+v, want target/applied=%d", after, tc.wantAfterCheck)
+				}
+			}
+		})
+	}
+}
+
+func TestLoopReconcileRetryWithBackoff(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	fan := &flakyFan{failRemaining: 2}
+	loop := NewLoop(LinearMapper{MinHR: 120, MaxHR: 160, MinSpeed: 20, MaxSpeed: 100}, fan)
+	loop.nowFn = func() time.Time { return now }
+	loop.retryInterval = 3 * time.Second
+	ctx := context.Background()
+
+	loop.Restore(RestoredState{Mode: ModeManual, ManualSpeed: 60})
+	snap := loop.Start(ctx) // attempt 1 fails
+	if snap.LastErr == "" || snap.AppliedSpeed != 0 {
+		t.Fatalf("expected initial failure, got %+v", snap)
+	}
+
+	// Within backoff (< 3s): Reconcile should not retry yet.
+	now = now.Add(1 * time.Second)
+	snap = loop.Reconcile(ctx)
+	if snap.LastErr == "" || len(fan.speeds) != 0 {
+		t.Fatalf("expected backoff skip, got %+v speeds=%v", snap, fan.speeds)
+	}
+
+	// Past backoff (3s): attempt 2 fails.
+	now = now.Add(3 * time.Second)
+	snap = loop.Reconcile(ctx)
+	if snap.LastErr == "" || len(fan.speeds) != 0 {
+		t.Fatalf("expected second failure, got %+v", snap)
+	}
+
+	// Past backoff (3s): attempt 3 succeeds!
+	now = now.Add(3 * time.Second)
+	snap = loop.Reconcile(ctx)
+	if snap.LastErr != "" || snap.AppliedSpeed != 60 || len(fan.speeds) != 1 || fan.speeds[0] != 60 {
+		t.Fatalf("expected reconcile success, got %+v speeds=%v", snap, fan.speeds)
 	}
 }

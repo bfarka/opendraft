@@ -150,6 +150,173 @@ func (s *Store) Delete(id string) error {
 	return nil
 }
 
+type scannedWorkout struct {
+	header     Header
+	hasHeader  bool
+	hasSummary bool
+	samples    int
+	acc        *statsAccumulator
+	lastTS     time.Time
+	maxElapsed int
+}
+
+// scanAndTruncateWorkout reads a JSONL workout file, recovers its header, sample stats,
+// and timestamps, and truncates any crash-corrupted partial trailing line back to the last valid '\n'.
+func scanAndTruncateWorkout(path string) (scannedWorkout, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0o644)
+	if err != nil {
+		return scannedWorkout{}, err
+	}
+	defer func() { _ = f.Close() }()
+
+	res := scannedWorkout{
+		acc: newStatsAccumulator(),
+	}
+
+	reader := bufio.NewReader(f)
+	var offset int64
+	var lastValidOffset int64
+
+	for {
+		lineBytes, readErr := reader.ReadBytes('\n')
+		if len(lineBytes) > 0 {
+			hasNewline := lineBytes[len(lineBytes)-1] == '\n'
+			trimmed := strings.TrimSpace(string(lineBytes))
+			offset += int64(len(lineBytes))
+
+			if !hasNewline && trimmed == "" {
+				// Partial trailing line without newline (crash mid-write).
+				break
+			}
+			if trimmed == "" {
+				lastValidOffset = offset
+				if readErr != nil {
+					break
+				}
+				continue
+			}
+
+			var env struct {
+				Type RecordType `json:"type"`
+			}
+			if err := json.Unmarshal([]byte(trimmed), &env); err != nil {
+				// Corrupt JSON line; stop and truncate back to lastValidOffset.
+				break
+			}
+
+			valid := true
+			switch env.Type {
+			case RecordHeader:
+				if err := json.Unmarshal([]byte(trimmed), &res.header); err == nil {
+					res.hasHeader = true
+				} else {
+					valid = false
+				}
+			case RecordSample:
+				var smp Sample
+				if err := json.Unmarshal([]byte(trimmed), &smp); err == nil {
+					res.samples++
+					if smp.Timestamp.After(res.lastTS) {
+						res.lastTS = smp.Timestamp
+					}
+					if smp.ElapsedSec > res.maxElapsed {
+						res.maxElapsed = smp.ElapsedSec
+					}
+					res.acc.Add(smp.Metrics)
+				} else {
+					valid = false
+				}
+			case RecordSummary:
+				if err := json.Unmarshal([]byte(trimmed), &Summary{}); err == nil {
+					res.hasSummary = true
+				} else {
+					valid = false
+				}
+			}
+
+			if !valid {
+				break
+			}
+			lastValidOffset = offset
+		}
+
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return scannedWorkout{}, readErr
+		}
+	}
+
+	if info, err := f.Stat(); err == nil && info.Size() > lastValidOffset {
+		if err := f.Truncate(lastValidOffset); err != nil {
+			return scannedWorkout{}, fmt.Errorf("truncate partial trailing line: %w", err)
+		}
+	}
+
+	return res, nil
+}
+
+// FinalizeIncomplete appends a Summary record to an unclosed workout file using endedAt
+// (or the last recorded sample timestamp if endedAt is zero). It is a no-op if already finalized.
+func (s *Store) FinalizeIncomplete(id string, endedAt time.Time) error {
+	path, err := s.filePath(id)
+	if err != nil {
+		return err
+	}
+	scanned, err := scanAndTruncateWorkout(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("scan workout %q: %w", id, err)
+	}
+	if !scanned.hasHeader {
+		return fmt.Errorf("workout %q: missing header record", id)
+	}
+	if scanned.hasSummary {
+		return nil
+	}
+
+	ended := endedAt.UTC()
+	if ended.IsZero() {
+		ended = scanned.lastTS.UTC()
+	}
+	if ended.IsZero() {
+		ended = scanned.header.StartedAt.UTC()
+	}
+
+	dur := int(ended.Sub(scanned.header.StartedAt).Seconds())
+	if dur < scanned.maxElapsed {
+		dur = scanned.maxElapsed
+	}
+	if dur < 0 {
+		dur = 0
+	}
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("open workout %q for finalize: %w", id, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	w := bufio.NewWriter(f)
+	summary := Summary{
+		Type:        RecordSummary,
+		EndedAt:     ended,
+		DurationSec: dur,
+		SampleCount: scanned.samples,
+		Stats:       scanned.acc.Summary(),
+	}
+	if err := writeJSONLine(w, summary); err != nil {
+		return fmt.Errorf("write summary for %q: %w", id, err)
+	}
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("flush summary for %q: %w", id, err)
+	}
+	return nil
+}
+
 func (s *Store) readOverview(path, fallbackID string) (WorkoutOverview, error) {
 	f, err := os.Open(path)
 	if err != nil {
