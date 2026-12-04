@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.15.0](https://github.com/bfarka/opendraft/compare/v1.14.2...v1.15.0) (2026-12-04)
+
+
+### Features
+
+* **recovery:** persist and recover active workouts and fan state across restarts ([bf2a9de](https://github.com/bfarka/opendraft/commit/bf2a9de4daac2ed3532c98354de09e1efc97372d))
+* **recovery:** persist and recover active workouts and fan state across restarts ([613bd91](https://github.com/bfarka/opendraft/commit/613bd914ba8bdadf56479261b469d6e5bebf2bbd))
+
 ## [1.14.2](https://github.com/bfarka/opendraft/compare/v1.14.1...v1.14.2) (2026-12-04)
 
 
