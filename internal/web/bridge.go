@@ -1275,6 +1275,7 @@ func (b *Bridge) StartHRAutoConnect(dev domain.HRDevice) {
 	b.hrStreamCancel = cancel
 	b.hrStreamGen++
 	gen := b.hrStreamGen
+	b.lastEKGAt = time.Time{}
 	cp := dev
 	b.hrDev = &cp
 	b.statusMsg = fmt.Sprintf("Connecting HR: %s...", dev.Name)
@@ -1410,6 +1411,7 @@ func (b *Bridge) reconnectHRLoop(connCtx context.Context, gen uint64, dev domain
 				b.mu.Unlock()
 				return
 			}
+			b.lastEKGAt = time.Time{}
 			b.errMsg = ""
 			b.statusMsg = fmt.Sprintf("Connected HR: %s", dev.Name)
 			b.mu.Unlock()
