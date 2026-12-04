@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.14.2](https://github.com/bfarka/opendraft/compare/v1.14.1...v1.14.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **agents:** prompt CTO on open questions from dev-team ([21f208d](https://github.com/bfarka/opendraft/commit/21f208dd22aeadbacce4de9915391e567ed54e5b))
+* **agents:** prompt CTO on open questions from dev-team ([b217c85](https://github.com/bfarka/opendraft/commit/b217c851e5c1b488315f4f1c18d0b604cf2bb426))
+
 ## [1.14.1](https://github.com/bfarka/opendraft/compare/v1.14.0...v1.14.1) (2026-12-02)
 
 
