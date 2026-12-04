@@ -845,6 +845,50 @@ func TestBridgeEKGStreamAndRecordingState(t *testing.T) {
 	}
 }
 
+func TestBridgeEKGActiveClearedOnSensorSwitch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	loop := control.NewLoop(control.LinearMapper{MinHR: 120, MaxHR: 165, MinSpeed: 15, MaxSpeed: 100}, nil)
+	bridge := NewBridge(ctx, loop, "", config.Default())
+	bridge.SetHardware(&stubHRSource{
+		devices: []domain.HRDevice{
+			{ID: "ant:1234", Name: "Polar H10 ANT+", Transport: "ant"},
+		},
+	}, nil, nil)
+
+	pkt := domain.EKGPacket{
+		Timestamp:  time.Now(),
+		SensorTSNs: 42000,
+		SampleRate: 130,
+		SamplesUV:  []int32{100, 250, -80},
+	}
+
+	// Simulate active EKG stream, then switch via StartHRAutoConnect (e.g. to ANT+ or non-H10).
+	bridge.PublishEKG(pkt)
+	if !bridge.Snapshot().EKGActive {
+		t.Fatal("expected EKGActive=true after PublishEKG")
+	}
+
+	bridge.StartHRAutoConnect(domain.HRDevice{ID: "ant:1234", Name: "Polar H10 ANT+", Transport: "ant"})
+	if bridge.Snapshot().EKGActive {
+		t.Fatal("expected EKGActive=false immediately after StartHRAutoConnect")
+	}
+
+	// Simulate active EKG stream again, then switch via ConnectHR.
+	bridge.PublishEKG(pkt)
+	if !bridge.Snapshot().EKGActive {
+		t.Fatal("expected EKGActive=true after PublishEKG")
+	}
+
+	if _, err := bridge.ConnectHR("ant:1234"); err != nil {
+		t.Fatalf("ConnectHR: %v", err)
+	}
+	if bridge.Snapshot().EKGActive {
+		t.Fatal("expected EKGActive=false immediately after ConnectHR")
+	}
+}
+
 func TestHRBatteryPersistenceAndScanTransportAPI(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	cfg := config.Default()
