@@ -30,3 +30,4 @@ Use [`_template.md`](_template.md) when adding a new feature (`NNN-short-name.md
 | 018 | BLE Sensor Contact & Zero-BPM Filtering | Implemented | [018-ble-sensor-contact-filtering.md](018-ble-sensor-contact-filtering.md) |
 | 019 | Strava/Garmin-Style Workout Analysis & Visualization | Implemented | [019-workout-visualization.md](019-workout-visualization.md) |
 | 020 | Workout ECG Analysis & Rhythm Strip Viewer | Implemented | [020-workout-ecg-analysis.md](020-workout-ecg-analysis.md) |
+| 021 | Activity & Fan State Recovery Across Restarts | Implemented | [021-activity-fan-state-recovery.md](021-activity-fan-state-recovery.md) |

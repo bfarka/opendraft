@@ -113,6 +113,7 @@ func (m Model) handleDashboardClick(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				m.loop.Start(m.ctx)
 			}
 			m.syncWorkout()
+			m.persistState(true)
 			m.notifyWeb()
 		} else if msg.X >= 25 && msg.X <= 48 {
 			m.view = viewDiscovery
@@ -134,6 +135,7 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q", "ctrl+c":
 		m.loop.Stop(m.ctx)
 		m.syncWorkout()
+		m.persistState(true)
 		if m.fanCtrl != nil {
 			_ = m.fanCtrl.Off(m.ctx)
 		}
@@ -154,6 +156,7 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.loop.Start(m.ctx)
 		}
 		m.syncWorkout()
+		m.persistState(true)
 		m.notifyWeb()
 
 	case "c":
@@ -170,18 +173,22 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.loop.SetMode(m.ctx, control.ModeAuto)
 		}
+		m.persistState(true)
 		m.notifyWeb()
 
 	case "+", "=", "up":
 		m.loop.SetManualSpeed(m.ctx, snap.AppliedSpeed+5)
+		m.persistState(true)
 		m.notifyWeb()
 
 	case "-", "_", "down":
 		m.loop.SetManualSpeed(m.ctx, snap.AppliedSpeed-5)
+		m.persistState(true)
 		m.notifyWeb()
 
 	case "0":
 		m.loop.SetManualSpeed(m.ctx, 0)
+		m.persistState(true)
 		m.notifyWeb()
 
 	case "o":
@@ -258,6 +265,14 @@ func (m Model) viewDashboardScreen() string {
 		fmt.Sprintf("Fan Speed  : %3d%%  %s (target %d%%)", snap.AppliedSpeed, bar, snap.TargetSpeed),
 		fmt.Sprintf("HR Curve   : <=%d bpm -> %d%%  |  %d+ bpm -> %d%%  (P%d/%ds)",
 			m.cfg.MinHR, m.cfg.MinSpeed, m.cfg.MaxHR, m.cfg.MaxSpeed, m.cfg.Percentile, m.cfg.WindowSeconds),
+	}
+	if m.workoutRec != nil {
+		if active, ok := m.workoutRec.Active(); ok {
+			lines = append(lines, fmt.Sprintf("Workout    : %s", stopButtonStyle.Render(fmt.Sprintf("REC %02d:%02d", active.ElapsedSec/60, active.ElapsedSec%60))))
+		}
+	}
+	if snap.Running && snap.Mode == control.ModeAuto && !snap.HRConnected && snap.TargetSpeed > 0 {
+		lines = append(lines, mutedStyle.Render("Status     : Holding last speed while HR reconnects…"))
 	}
 	if m.webURL != "" {
 		lines = append(lines, fmt.Sprintf("WebUI      : %s", m.webURL))
@@ -338,7 +353,11 @@ func (m Model) viewDashboardScreen() string {
 	}
 
 	if snap.LastErr != "" {
-		b.WriteString(errStyle.Render("Fan error: "+snap.LastErr) + "\n")
+		if snap.Running {
+			b.WriteString(mutedStyle.Render("Fan dimmer unreachable — retrying… ("+snap.LastErr+")") + "\n")
+		} else {
+			b.WriteString(errStyle.Render("Fan error: "+snap.LastErr) + "\n")
+		}
 	} else if m.errMsg != "" {
 		b.WriteString(errStyle.Render("Error: "+m.errMsg) + "\n")
 	} else if m.statusMsg != "" {

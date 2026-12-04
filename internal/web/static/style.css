@@ -212,6 +212,16 @@ body {
   font-size: 0.9rem;
 }
 
+.alert.alert-warn {
+  border-color: var(--warn, #f59e0b);
+  color: var(--warn, #f59e0b);
+}
+
+.fan-hint {
+  margin: 0 0 0.75rem;
+  font-size: 0.875rem;
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));

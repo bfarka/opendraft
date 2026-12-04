@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadMissingReturnsDefault(t *testing.T) {
@@ -23,23 +24,24 @@ func TestLoadMissingReturnsDefault(t *testing.T) {
 func TestSaveAndLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
 	want := Config{
-		BLEDeviceID:         "AA:BB:CC:DD:EE:FF",
-		BLEDeviceName:       "TICKR 1234",
-		FanDeviceID:         "shellydimmer2-123456",
-		FanDeviceName:       "shellydimmer2-123456 (Shelly)",
-		FanHost:             "192.168.1.80:80",
-		FanModel:            "shelly",
-		MinHR:               120,
-		MaxHR:               165,
-		MinSpeed:            15,
-		MaxSpeed:            100,
-		WindowSeconds:       90,
-		Percentile:          85,
-		WebPort:             9090,
-		OTELEnabled:         true,
-		OTELEndpoint:        "https://abc12345.live.dynatrace.com/api/v2/otlp",
-		OTELToken:           "dt0c01.test",
-		OTELIntervalSeconds: 2,
+		BLEDeviceID:           "AA:BB:CC:DD:EE:FF",
+		BLEDeviceName:         "TICKR 1234",
+		FanDeviceID:           "shellydimmer2-123456",
+		FanDeviceName:         "shellydimmer2-123456 (Shelly)",
+		FanHost:               "192.168.1.80:80",
+		FanModel:              "shelly",
+		MinHR:                 120,
+		MaxHR:                 165,
+		MinSpeed:              15,
+		MaxSpeed:              100,
+		WindowSeconds:         90,
+		Percentile:            85,
+		WebPort:               9090,
+		OTELEnabled:           true,
+		OTELEndpoint:          "https://abc12345.live.dynatrace.com/api/v2/otlp",
+		OTELToken:             "dt0c01.test",
+		OTELIntervalSeconds:   2,
+		RecoveryWindowMinutes: 20,
 	}
 	if err := Save(path, want); err != nil {
 		t.Fatalf("Save() unexpected error: %v", err)
@@ -179,7 +181,7 @@ func TestLoadNormalizationAndErrors(t *testing.T) {
 	}
 
 	zeroFields := filepath.Join(dir, "zeros.json")
-	if err := os.WriteFile(zeroFields, []byte(`{"window_seconds":0,"percentile":150,"otel_interval_seconds":-1}`), 0o600); err != nil {
+	if err := os.WriteFile(zeroFields, []byte(`{"window_seconds":0,"percentile":150,"otel_interval_seconds":-1,"recovery_window_minutes":0}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(zeroFields)
@@ -187,7 +189,24 @@ func TestLoadNormalizationAndErrors(t *testing.T) {
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
 	def := Default()
-	if cfg.WindowSeconds != def.WindowSeconds || cfg.Percentile != def.Percentile || cfg.OTELIntervalSeconds != def.OTELIntervalSeconds {
+	if cfg.WindowSeconds != def.WindowSeconds || cfg.Percentile != def.Percentile || cfg.OTELIntervalSeconds != def.OTELIntervalSeconds || cfg.RecoveryWindowMinutes != def.RecoveryWindowMinutes {
 		t.Fatalf("expected normalized defaults, got %+v", cfg)
+	}
+}
+
+func TestRecoveryWindow(t *testing.T) {
+	tests := []struct {
+		minutes int
+		want    time.Duration
+	}{
+		{minutes: 0, want: 15 * time.Minute},
+		{minutes: -5, want: 15 * time.Minute},
+		{minutes: 30, want: 30 * time.Minute},
+	}
+	for _, tc := range tests {
+		cfg := Config{RecoveryWindowMinutes: tc.minutes}
+		if got := cfg.RecoveryWindow(); got != tc.want {
+			t.Errorf("Config{RecoveryWindowMinutes: %d}.RecoveryWindow() = %v, want %v", tc.minutes, got, tc.want)
+		}
 	}
 }

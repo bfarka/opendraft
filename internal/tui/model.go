@@ -11,6 +11,7 @@ import (
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
 	"github.com/bfarka/opendraft/internal/hr/multi"
+	"github.com/bfarka/opendraft/internal/state"
 	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/version"
 	"github.com/bfarka/opendraft/internal/web"
@@ -116,6 +117,7 @@ type Model struct {
 	webURL       string
 	telemetry    *telemetry.Manager
 	workoutRec   *workout.Recorder
+	statePath    string
 }
 
 // NewModel initializes the TUI model.
@@ -195,6 +197,70 @@ func (m Model) WithTelemetry(t *telemetry.Manager) Model {
 func (m Model) WithWorkoutRecorder(rec *workout.Recorder) Model {
 	m.workoutRec = rec
 	return m
+}
+
+// WithStatePath configures the path where runtime state (state.json) is persisted.
+func (m Model) WithStatePath(path string) Model {
+	m.statePath = path
+	return m
+}
+
+// WithRestoredRuntimeState seeds the control loop and (if previously running) resumes
+// fan control and any active workout within recoveryWindow.
+func (m Model) WithRestoredRuntimeState(st state.RuntimeState, recoveryWindow time.Duration) Model {
+	if m.loop == nil {
+		return m
+	}
+	m.loop.Restore(control.RestoredState{
+		Mode:        control.Mode(st.Fan.Mode),
+		ManualSpeed: st.Fan.ManualSpeed,
+		LastSpeed:   st.Fan.LastSpeed,
+	})
+	if st.Fan.Running {
+		m.loop.Start(m.ctx)
+		if m.workoutRec != nil && st.ActiveWorkout != nil && st.ActiveWorkout.ID != "" {
+			_, _ = m.workoutRec.Resume(st.ActiveWorkout.ID, m.loop.State(), m.workoutMeta(), recoveryWindow)
+		}
+		m.syncWorkout()
+		m.persistState(true)
+	}
+	m.notifyWeb()
+	return m
+}
+
+func (m *Model) persistState(force bool) {
+	if m.webBridge != nil {
+		m.webBridge.PersistState(force)
+		return
+	}
+	if m.statePath == "" || m.loop == nil {
+		return
+	}
+	snap := m.loop.State()
+	if !force && (!snap.Running || snap.Mode != control.ModeAuto) {
+		return
+	}
+	now := time.Now().UTC()
+	st := state.RuntimeState{
+		Version: state.CurrentVersion,
+		Fan: state.FanState{
+			Running:     snap.Running,
+			Mode:        string(snap.Mode),
+			ManualSpeed: snap.ManualSpeed,
+			LastSpeed:   snap.TargetSpeed,
+			UpdatedAt:   now,
+		},
+		UpdatedAt: now,
+	}
+	if m.workoutRec != nil {
+		if active, ok := m.workoutRec.Active(); ok {
+			st.ActiveWorkout = &state.ActiveWorkoutState{
+				ID:        active.ID,
+				StartedAt: active.StartedAt,
+			}
+		}
+	}
+	_ = state.Save(m.statePath, st)
 }
 
 func (m *Model) workoutMeta() workout.SessionMeta {
@@ -327,7 +393,12 @@ func (m *Model) rebuildLoop() {
 		MinSpeed: m.cfg.MinSpeed,
 		MaxSpeed: m.cfg.MaxSpeed,
 	}
-	m.loop = control.NewLoop(mapper, m.fanCtrl)
+	if m.loop == nil {
+		m.loop = control.NewLoop(mapper, m.fanCtrl)
+	} else {
+		m.loop.SetFan(m.ctx, m.fanCtrl)
+		m.loop.SetMapper(m.ctx, mapper)
+	}
 	m.loop.SetWindowConfig(m.ctx, m.cfg.WindowSeconds, m.cfg.Percentile)
 	if m.webBridge != nil {
 		m.webBridge.SetLoop(m.loop)
@@ -495,6 +566,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		m.loop.CheckTimeout(m.ctx)
+		m.loop.Reconcile(m.ctx)
+		m.persistState(false)
 		m.notifyWeb()
 		return m, tickEverySecond()
 

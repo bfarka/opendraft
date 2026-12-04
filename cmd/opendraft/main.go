@@ -25,6 +25,7 @@ import (
 	"github.com/bfarka/opendraft/internal/hr/ble"
 	"github.com/bfarka/opendraft/internal/hr/multi"
 	"github.com/bfarka/opendraft/internal/logging"
+	"github.com/bfarka/opendraft/internal/state"
 	"github.com/bfarka/opendraft/internal/telemetry"
 	"github.com/bfarka/opendraft/internal/tui"
 	"github.com/bfarka/opendraft/internal/version"
@@ -111,7 +112,8 @@ func run(args []string) error {
 	}
 	workoutStore := workout.NewStore(workoutsDir)
 	workoutRec := workout.NewRecorder(workoutStore)
-	defer func() { _ = workoutRec.Close() }()
+	statePath := state.DefaultPath(workoutsDir)
+	runtimeState, stateExists := loadAndNormalizeRuntimeState(statePath, workoutStore, cfg.RecoveryWindow())
 
 	webAddr, err := resolveWebAddr(cfg.WebPort, *webAddrFlag, webAddrSet, *webPortFlag, webPortSet)
 	if err != nil {
@@ -120,6 +122,13 @@ func run(args []string) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	defer func() {
+		if ctx.Err() != nil {
+			_ = workoutRec.Detach()
+			return
+		}
+		_ = workoutRec.Close()
+	}()
 
 	var bridge *web.Bridge
 	telMgr := telemetry.NewManager(telemetry.Config{
@@ -187,6 +196,7 @@ func run(args []string) error {
 		bridge = web.NewBridge(ctx, nil, cfgPath, cfg)
 		bridge.SetTelemetry(telMgr)
 		bridge.SetWorkout(workoutStore, workoutRec)
+		bridge.SetStatePath(statePath)
 		bridge.SetHardware(hrSource, fanDisc, func(dev domain.FanDevice) domain.FanController {
 			return fanFactory(dev)
 		})
@@ -212,14 +222,18 @@ func run(args []string) error {
 				fmt.Fprintf(os.Stderr, "opendraft: trainer connect failed: %v\n", err)
 			}
 		}
-		return runHeadless(ctx, hrSource, fanDisc, fanFactory, cfg, *mockFlag, bridge, telMgr)
+		return runHeadless(ctx, hrSource, fanDisc, fanFactory, cfg, *mockFlag, bridge, telMgr, workoutRec, runtimeState, stateExists)
 	}
 
 	m := tui.NewModel(ctx, hrSource, fanDisc, fanFactory, cfgPath, cfg).
 		WithWebBridge(bridge).
 		WithWebURL(webURL).
 		WithTelemetry(telMgr).
-		WithWorkoutRecorder(workoutRec)
+		WithWorkoutRecorder(workoutRec).
+		WithStatePath(statePath)
+	if stateExists {
+		m = m.WithRestoredRuntimeState(runtimeState, cfg.RecoveryWindow())
+	}
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx))
 	if bridge != nil {
 		bridge.SetOnDeviceSync(func(hr *domain.HRDevice, fan *domain.FanDevice, c config.Config, fanCtrl domain.FanController) {
@@ -322,6 +336,40 @@ func localIPv4() string {
 	return fallback
 }
 
+func loadAndNormalizeRuntimeState(statePath string, store *workout.Store, recoveryWindow time.Duration) (state.RuntimeState, bool) {
+	st, exists, err := state.Load(statePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "opendraft: load runtime state failed: %v\n", err)
+		return state.RuntimeState{}, false
+	}
+	if !exists {
+		return st, false
+	}
+	ref := st.Fan.UpdatedAt
+	if ref.IsZero() {
+		ref = st.UpdatedAt
+	}
+	gap := time.Since(ref)
+	if gap < 0 {
+		gap = 0
+	}
+	if recoveryWindow > 0 && gap > recoveryWindow {
+		st.Fan.Running = false
+		st.Fan.LastSpeed = 0
+		if st.ActiveWorkout != nil && st.ActiveWorkout.ID != "" {
+			if store != nil {
+				_ = store.FinalizeIncomplete(st.ActiveWorkout.ID, time.Time{})
+			}
+			st.ActiveWorkout = nil
+		}
+		now := time.Now().UTC()
+		st.Fan.UpdatedAt = now
+		st.UpdatedAt = now
+		_ = state.Save(statePath, st)
+	}
+	return st, true
+}
+
 func runHeadless(
 	ctx context.Context,
 	hrSource domain.HeartRateSource,
@@ -331,6 +379,9 @@ func runHeadless(
 	useMock bool,
 	bridge *web.Bridge,
 	telMgr *telemetry.Manager,
+	workoutRec *workout.Recorder,
+	runtimeState state.RuntimeState,
+	stateExists bool,
 ) error {
 	mapper := control.LinearMapper{
 		MinHR:    cfg.MinHR,
@@ -360,9 +411,26 @@ func runHeadless(
 	loop := control.NewLoop(mapper, fanCtrl)
 	loop.SetTelemetry(telMgr)
 	loop.SetWindowConfig(ctx, cfg.WindowSeconds, cfg.Percentile)
+	if stateExists {
+		loop.Restore(control.RestoredState{
+			Mode:        control.Mode(runtimeState.Fan.Mode),
+			ManualSpeed: runtimeState.Fan.ManualSpeed,
+			LastSpeed:   runtimeState.Fan.LastSpeed,
+		})
+	}
 	bridge.SetLoop(loop)
 	bridge.SetDevices(nil, fanDev)
-	bridge.Start()
+
+	shouldRun := !stateExists || runtimeState.Fan.Running
+	if shouldRun {
+		loop.Start(ctx)
+		if stateExists && runtimeState.ActiveWorkout != nil && runtimeState.ActiveWorkout.ID != "" {
+			_, _ = bridge.ResumeWorkout(runtimeState.ActiveWorkout.ID, cfg.RecoveryWindow())
+		}
+		bridge.SyncWorkout()
+	}
+	bridge.PersistState(true)
+	bridge.Notify()
 
 	targetHRID := cfg.SavedHRDeviceID()
 	if useMock && targetHRID == "" {
@@ -387,14 +455,21 @@ func runHeadless(
 		select {
 		case <-ctx.Done():
 			bridge.CancelHRStream()
-			loop.Stop(context.Background())
-			bridge.Notify()
-			if fanCtrl != nil {
-				_ = fanCtrl.Off(context.Background())
+			if loop.State().Running {
+				bridge.PersistState(true)
+				if workoutRec != nil {
+					_ = workoutRec.Detach()
+				}
+				return nil
+			}
+			bridge.PersistState(true)
+			if workoutRec != nil {
+				_ = workoutRec.Close()
 			}
 			return nil
 		case <-ticker.C:
 			loop.CheckTimeout(ctx)
+			loop.Reconcile(ctx)
 			bridge.Notify()
 		}
 	}

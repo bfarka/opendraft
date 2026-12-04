@@ -8,35 +8,37 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/bfarka/opendraft/internal/domain"
 )
 
 // Config holds persisted device selections and HR-to-fan curve settings.
 type Config struct {
-	HRDeviceID          string `json:"hr_device_id,omitempty"`
-	HRDeviceName        string `json:"hr_device_name,omitempty"`
-	HRBatteryPct        *int   `json:"hr_battery_pct,omitempty"`
-	BLEDeviceID         string `json:"ble_device_id,omitempty"`
-	BLEDeviceName       string `json:"ble_device_name,omitempty"`
-	TrainerDeviceID     string `json:"trainer_device_id,omitempty"`
-	TrainerDeviceName   string `json:"trainer_device_name,omitempty"`
-	FanDeviceID         string `json:"fan_device_id,omitempty"`
-	FanDeviceName       string `json:"fan_device_name,omitempty"`
-	FanHost             string `json:"fan_host,omitempty"`
-	FanModel            string `json:"fan_model,omitempty"`
-	MinHR               uint8  `json:"min_hr"`
-	MaxHR               uint8  `json:"max_hr"`
-	MinSpeed            int    `json:"min_speed"`
-	MaxSpeed            int    `json:"max_speed"`
-	WindowSeconds       int    `json:"window_seconds"`
-	Percentile          int    `json:"percentile"`
-	WebPort             int    `json:"web_port"`
-	OTELEnabled         bool   `json:"otel_enabled"`
-	OTELEndpoint        string `json:"otel_endpoint,omitempty"`
-	OTELToken           string `json:"otel_token,omitempty"`
-	OTELIntervalSeconds int    `json:"otel_interval_seconds"`
-	WorkoutsDir         string `json:"workouts_dir,omitempty"`
+	HRDeviceID            string `json:"hr_device_id,omitempty"`
+	HRDeviceName          string `json:"hr_device_name,omitempty"`
+	HRBatteryPct          *int   `json:"hr_battery_pct,omitempty"`
+	BLEDeviceID           string `json:"ble_device_id,omitempty"`
+	BLEDeviceName         string `json:"ble_device_name,omitempty"`
+	TrainerDeviceID       string `json:"trainer_device_id,omitempty"`
+	TrainerDeviceName     string `json:"trainer_device_name,omitempty"`
+	FanDeviceID           string `json:"fan_device_id,omitempty"`
+	FanDeviceName         string `json:"fan_device_name,omitempty"`
+	FanHost               string `json:"fan_host,omitempty"`
+	FanModel              string `json:"fan_model,omitempty"`
+	MinHR                 uint8  `json:"min_hr"`
+	MaxHR                 uint8  `json:"max_hr"`
+	MinSpeed              int    `json:"min_speed"`
+	MaxSpeed              int    `json:"max_speed"`
+	WindowSeconds         int    `json:"window_seconds"`
+	Percentile            int    `json:"percentile"`
+	WebPort               int    `json:"web_port"`
+	OTELEnabled           bool   `json:"otel_enabled"`
+	OTELEndpoint          string `json:"otel_endpoint,omitempty"`
+	OTELToken             string `json:"otel_token,omitempty"`
+	OTELIntervalSeconds   int    `json:"otel_interval_seconds"`
+	WorkoutsDir           string `json:"workouts_dir,omitempty"`
+	RecoveryWindowMinutes int    `json:"recovery_window_minutes"`
 }
 
 // SavedHRDeviceID returns the persisted HR device ID, falling back to legacy BLEDeviceID.
@@ -82,18 +84,29 @@ func (c Config) SavedFanDevice() domain.FanDevice {
 	}
 }
 
+// RecoveryWindow returns the activity & fan state recovery window duration,
+// defaulting to 15 minutes when RecoveryWindowMinutes is unset or <= 0.
+func (c Config) RecoveryWindow() time.Duration {
+	m := c.RecoveryWindowMinutes
+	if m <= 0 {
+		m = 15
+	}
+	return time.Duration(m) * time.Minute
+}
+
 // Default returns a Config populated with sensible indoor cycling defaults.
 func Default() Config {
 	return Config{
-		MinHR:               120,
-		MaxHR:               165,
-		MinSpeed:            15,
-		MaxSpeed:            100,
-		WindowSeconds:       120,
-		Percentile:          80,
-		WebPort:             8081,
-		OTELEnabled:         false,
-		OTELIntervalSeconds: 2,
+		MinHR:                 120,
+		MaxHR:                 165,
+		MinSpeed:              15,
+		MaxSpeed:              100,
+		WindowSeconds:         120,
+		Percentile:            80,
+		WebPort:               8081,
+		OTELEnabled:           false,
+		OTELIntervalSeconds:   2,
+		RecoveryWindowMinutes: 15,
 	}
 }
 
@@ -149,6 +162,9 @@ func Load(path string) (Config, error) {
 	}
 	if cfg.OTELIntervalSeconds <= 0 {
 		cfg.OTELIntervalSeconds = def.OTELIntervalSeconds
+	}
+	if cfg.RecoveryWindowMinutes <= 0 {
+		cfg.RecoveryWindowMinutes = def.RecoveryWindowMinutes
 	}
 	return cfg, nil
 }
