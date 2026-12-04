@@ -1,0 +1,11 @@
+{
+  "name": "dev-team",
+  "displayName": "CTO Dev Team",
+  "description": "Your personal AI engineering team for the CTO: Product Owner for feature sparring, Software Architect for system design, UX Designer for UI/UX changes, and Coder & Tester for implementation and verification.",
+  "version": "1.0.0",
+  "suggestedPrompts": [
+    "Let's spar with the Product Owner on a new feature idea",
+    "Ask the Software Architect to design the architecture for our next change",
+    "Have the UX Designer review our UI and hand off implementation to the Coder & Tester"
+  ]
+}
