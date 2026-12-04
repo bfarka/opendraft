@@ -115,7 +115,7 @@ func TestWebUIServesIndexAndAPIState(t *testing.T) {
 }
 
 func TestAPIControlsAndValidation(t *testing.T) {
-	bridge, _, _, cfgPath := newTestBridge(t)
+	bridge, loop, _, cfgPath := newTestBridge(t)
 	h := NewHandler(bridge)
 
 	doPost := func(path, body string) *httptest.ResponseRecorder {
@@ -138,6 +138,7 @@ func TestAPIControlsAndValidation(t *testing.T) {
 	if rec := doPost("/api/speed", `{"speed":65}`); rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/speed status = %d: %s", rec.Code, rec.Body.String())
 	}
+	loop.WaitIdle()
 	st := bridge.Snapshot()
 	if st.Mode != "MANUAL" || st.TargetSpeed != 65 || st.AppliedSpeed != 65 {
 		t.Fatalf("unexpected state after speed=65: %+v", st)

@@ -42,6 +42,12 @@ type EKGSource interface {
 	EKG() <-chan EKGPacket
 }
 
+// EKGConnecter is a stateless extension of HeartRateSource that binds an EKG
+// packet stream directly to a specific ConnectWithEKG call.
+type EKGConnecter interface {
+	ConnectWithEKG(ctx context.Context, deviceID string) (<-chan HRReading, <-chan EKGPacket, error)
+}
+
 // FanDevice represents a discovered controllable fan / dimmer on the network.
 type FanDevice struct {
 	ID        string

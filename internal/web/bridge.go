@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bfarka/opendraft/internal/app"
 	"github.com/bfarka/opendraft/internal/config"
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
@@ -20,14 +21,7 @@ import (
 )
 
 // CurveConfig holds the editable HR-to-fan curve and rolling window parameters.
-type CurveConfig struct {
-	MinHR         uint8 `json:"min_hr"`
-	MaxHR         uint8 `json:"max_hr"`
-	MinSpeed      int   `json:"min_speed"`
-	MaxSpeed      int   `json:"max_speed"`
-	WindowSeconds int   `json:"window_seconds"`
-	Percentile    int   `json:"percentile"`
-}
+type CurveConfig = app.CurveConfig
 
 // DeviceInfo describes a connected or selected HR monitor or fan dimmer.
 type DeviceInfo struct {
@@ -78,7 +72,7 @@ type DiscoveryState struct {
 }
 
 // FanFactory constructs a FanController for a selected FanDevice.
-type FanFactory func(dev domain.FanDevice) domain.FanController
+type FanFactory = app.FanFactory
 
 // State is the JSON-serializable snapshot exposed by the WebUI API and SSE stream.
 type State struct {
@@ -165,7 +159,7 @@ func NewBridge(ctx context.Context, loop *control.Loop, cfgPath string, cfg conf
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &Bridge{
+	b := &Bridge{
 		ctx:     ctx,
 		loop:    loop,
 		cfgPath: cfgPath,
@@ -173,6 +167,10 @@ func NewBridge(ctx context.Context, loop *control.Loop, cfgPath string, cfg conf
 		subs:    make(map[chan State]struct{}),
 		ekgSubs: make(map[chan domain.EKGPacket]struct{}),
 	}
+	if loop != nil {
+		loop.SetOnApplied(b.Notify)
+	}
+	return b
 }
 
 // SetLoop updates the active control.Loop reference and notifies subscribers.
@@ -180,6 +178,9 @@ func (b *Bridge) SetLoop(loop *control.Loop) {
 	b.mu.Lock()
 	b.loop = loop
 	b.mu.Unlock()
+	if loop != nil {
+		loop.SetOnApplied(b.Notify)
+	}
 	b.syncWorkout()
 	b.Notify()
 }
@@ -301,25 +302,7 @@ func (b *Bridge) PersistState(force bool) {
 		}
 	}
 
-	st := state.RuntimeState{
-		Version: state.CurrentVersion,
-		Fan: state.FanState{
-			Running:     snap.Running,
-			Mode:        string(snap.Mode),
-			ManualSpeed: snap.ManualSpeed,
-			LastSpeed:   snap.TargetSpeed,
-			UpdatedAt:   now,
-		},
-		UpdatedAt: now,
-	}
-	if rec != nil {
-		if active, ok := rec.Active(); ok {
-			st.ActiveWorkout = &state.ActiveWorkoutState{
-				ID:        active.ID,
-				StartedAt: active.StartedAt,
-			}
-		}
-	}
+	st := app.BuildRuntimeState(snap, rec, now)
 
 	if err := state.Save(statePath, st); err == nil {
 		b.mu.Lock()
@@ -660,7 +643,6 @@ func (b *Bridge) PublishEKG(pkt domain.EKGPacket) {
 
 // Notify broadcasts the latest State to all active SSE subscribers without blocking.
 func (b *Bridge) Notify() {
-	b.syncWorkout()
 	b.PersistState(false)
 	b.mu.RLock()
 	hasSubs := len(b.subs) > 0
@@ -751,40 +733,21 @@ func (b *Bridge) SetManualSpeed(speed int) (State, error) {
 
 // UpdateCurve validates, persists, and applies new HR-to-fan curve and window settings.
 func (b *Bridge) UpdateCurve(c CurveConfig) (State, error) {
-	if c.MinHR < 40 || c.MinHR > 220 || c.MaxHR <= c.MinHR || c.MaxHR > 240 ||
-		c.MinSpeed < 0 || c.MinSpeed > 100 || c.MaxSpeed < c.MinSpeed || c.MaxSpeed > 100 ||
-		c.WindowSeconds < 10 || c.WindowSeconds > 600 || c.Percentile < 1 || c.Percentile > 100 {
-		return State{}, fmt.Errorf("invalid curve values (BPM 40-240 with min<max, Fan 0-100%%, Window 10-600s, P 1-100%%)")
-	}
-
 	b.mu.Lock()
-	b.cfg.MinHR = c.MinHR
-	b.cfg.MaxHR = c.MaxHR
-	b.cfg.MinSpeed = c.MinSpeed
-	b.cfg.MaxSpeed = c.MaxSpeed
-	b.cfg.WindowSeconds = c.WindowSeconds
-	b.cfg.Percentile = c.Percentile
 	cfg := b.cfg
 	cfgPath := b.cfgPath
 	loop := b.loop
 	ctx := b.ctx
 	b.mu.Unlock()
 
-	if cfgPath != "" {
-		if err := config.Save(cfgPath, cfg); err != nil {
-			return State{}, fmt.Errorf("save config: %w", err)
-		}
+	next, err := app.ApplyCurve(ctx, loop, cfgPath, cfg, c)
+	if err != nil {
+		return State{}, err
 	}
 
-	if loop != nil {
-		loop.SetMapper(ctx, control.LinearMapper{
-			MinHR:    cfg.MinHR,
-			MaxHR:    cfg.MaxHR,
-			MinSpeed: cfg.MinSpeed,
-			MaxSpeed: cfg.MaxSpeed,
-		})
-		loop.SetWindowConfig(ctx, cfg.WindowSeconds, cfg.Percentile)
-	}
+	b.mu.Lock()
+	b.cfg = next
+	b.mu.Unlock()
 
 	b.Notify()
 	return b.Snapshot(), nil
@@ -1201,7 +1164,7 @@ func (b *Bridge) ConnectHR(id string) (State, error) {
 	}
 
 	connCtx, cancel := context.WithCancel(b.ctx)
-	ch, err := hrSource.Connect(connCtx, dev.ID)
+	ch, ekgCh, err := connectHRWithEKG(connCtx, hrSource, dev.ID)
 	if err != nil {
 		cancel()
 		logging.Error("HR connect failed", "device_id", dev.ID, "name", dev.Name, "err", err)
@@ -1229,24 +1192,7 @@ func (b *Bridge) ConnectHR(id string) (State, error) {
 		}
 	}
 
-	go b.runHRStream(connCtx, gen, dev, ch)
-
-	if ekgSrc, ok := hrSource.(domain.EKGSource); ok {
-		ekgCh := ekgSrc.EKG()
-		go func() {
-			for {
-				select {
-				case <-connCtx.Done():
-					return
-				case pkt, ok := <-ekgCh:
-					if !ok {
-						return
-					}
-					b.PublishEKG(pkt)
-				}
-			}
-		}()
-	}
+	go b.runHRStream(connCtx, gen, dev, ch, ekgCh)
 
 	if syncFn != nil {
 		syncFn(&cp, nil, cfg, nil)
@@ -1308,15 +1254,24 @@ func (b *Bridge) ReconnectHR() (State, error) {
 	return b.ConnectHR(dev.ID)
 }
 
-func (b *Bridge) startEKGPump(connCtx context.Context) {
-	b.mu.RLock()
-	hrSource := b.hrSource
-	b.mu.RUnlock()
-	ekgSrc, ok := hrSource.(domain.EKGSource)
-	if !ok {
+func connectHRWithEKG(ctx context.Context, hrSource domain.HeartRateSource, deviceID string) (<-chan domain.HRReading, <-chan domain.EKGPacket, error) {
+	if ec, ok := hrSource.(domain.EKGConnecter); ok {
+		return ec.ConnectWithEKG(ctx, deviceID)
+	}
+	ch, err := hrSource.Connect(ctx, deviceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ekgSrc, ok := hrSource.(domain.EKGSource); ok {
+		return ch, ekgSrc.EKG(), nil
+	}
+	return ch, nil, nil
+}
+
+func (b *Bridge) startEKGPump(connCtx context.Context, ekgCh <-chan domain.EKGPacket) {
+	if ekgCh == nil {
 		return
 	}
-	ekgCh := ekgSrc.EKG()
 	go func() {
 		for {
 			select {
@@ -1332,8 +1287,8 @@ func (b *Bridge) startEKGPump(connCtx context.Context) {
 	}()
 }
 
-func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRDevice, ch <-chan domain.HRReading) {
-	b.startEKGPump(connCtx)
+func (b *Bridge) runHRStream(connCtx context.Context, gen uint64, dev domain.HRDevice, ch <-chan domain.HRReading, ekgCh <-chan domain.EKGPacket) {
+	b.startEKGPump(connCtx, ekgCh)
 	for {
 		select {
 		case <-connCtx.Done():
@@ -1403,7 +1358,7 @@ func (b *Bridge) reconnectHRLoop(connCtx context.Context, gen uint64, dev domain
 		}
 
 		logging.Info("HR reconnect attempt", "device_id", dev.ID, "name", dev.Name)
-		ch, err := hrSource.Connect(connCtx, dev.ID)
+		ch, ekgCh, err := connectHRWithEKG(connCtx, hrSource, dev.ID)
 		if err == nil {
 			b.mu.Lock()
 			if b.hrStreamGen != gen || connCtx.Err() != nil {
@@ -1415,7 +1370,7 @@ func (b *Bridge) reconnectHRLoop(connCtx context.Context, gen uint64, dev domain
 			b.mu.Unlock()
 			logging.Info("HR reconnected", "device_id", dev.ID, "name", dev.Name)
 			b.Notify()
-			b.runHRStream(connCtx, gen, dev, ch)
+			b.runHRStream(connCtx, gen, dev, ch, ekgCh)
 			return
 		}
 

@@ -56,6 +56,7 @@ type Loop struct {
 	telemetry     *telemetry.Manager
 
 	mu              sync.Mutex
+	idleCond        *sync.Cond
 	running         bool
 	mode            Mode
 	bpm             uint8
@@ -74,11 +75,23 @@ type Loop struct {
 	lastAttemptAt   time.Time
 	hasSent         bool
 	lastErr         string
+
+	applyNotify   chan struct{}
+	stopWorker    chan struct{}
+	workerDone    chan struct{}
+	workerStarted bool
+	workerClosed  bool
+	applyPending  bool
+	applyBusy     bool
+	pendingSpeed  int
+	pendingFan    domain.FanController
+	pendingCtx    context.Context
+	onApplied     func()
 }
 
 // NewLoop creates a Loop with sensible rate-limiting and timeout defaults.
 func NewLoop(mapper domain.SpeedMapper, fan domain.FanController) *Loop {
-	return &Loop{
+	l := &Loop{
 		mapper:        mapper,
 		fan:           fan,
 		minInterval:   500 * time.Millisecond,
@@ -90,7 +103,12 @@ func NewLoop(mapper domain.SpeedMapper, fan domain.FanController) *Loop {
 		mode:          ModeAuto,
 		window:        NewHRWindow(120),
 		percentile:    80,
+		applyNotify:   make(chan struct{}, 1),
+		stopWorker:    make(chan struct{}),
+		workerDone:    make(chan struct{}),
 	}
+	l.idleCond = sync.NewCond(&l.mu)
+	return l
 }
 
 // State returns a thread-safe copy of the current control loop snapshot.
@@ -105,6 +123,38 @@ func (l *Loop) SetTelemetry(t *telemetry.Manager) {
 	l.mu.Lock()
 	l.telemetry = t
 	l.mu.Unlock()
+}
+
+// SetOnApplied registers a callback invoked outside the loop mutex whenever a fan command finishes.
+func (l *Loop) SetOnApplied(fn func()) {
+	l.mu.Lock()
+	l.onApplied = fn
+	l.mu.Unlock()
+}
+
+// WaitIdle blocks until any queued or in-flight fan command has completed.
+func (l *Loop) WaitIdle() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for l.applyPending || l.applyBusy {
+		l.idleCond.Wait()
+	}
+}
+
+// Close stops the background fan worker goroutine and waits for it to exit.
+func (l *Loop) Close() {
+	l.mu.Lock()
+	if l.workerClosed {
+		l.mu.Unlock()
+		return
+	}
+	l.workerClosed = true
+	started := l.workerStarted
+	close(l.stopWorker)
+	l.mu.Unlock()
+	if started {
+		<-l.workerDone
+	}
 }
 
 // Restore seeds the loop with persisted mode, manual speed, and last target speed
@@ -356,7 +406,7 @@ func (l *Loop) Reconcile(ctx context.Context) Snapshot {
 }
 
 func (l *Loop) maybeApplyLocked(ctx context.Context, force bool) {
-	if l.fan == nil {
+	if l.fan == nil || l.workerClosed {
 		return
 	}
 	now := l.nowFn()
@@ -366,7 +416,7 @@ func (l *Loop) maybeApplyLocked(ctx context.Context, force bool) {
 	}
 
 	if !force && l.hasSent {
-		if l.targetSpeed == l.appliedSpeed {
+		if l.targetSpeed == l.appliedSpeed && !l.applyPending {
 			return
 		}
 		if delta < l.minDelta && l.targetSpeed != 0 {
@@ -378,23 +428,97 @@ func (l *Loop) maybeApplyLocked(ctx context.Context, force bool) {
 	}
 
 	l.lastAttemptAt = now
-	var err error
-	if l.targetSpeed == 0 {
-		err = l.fan.Off(ctx)
-	} else {
-		err = l.fan.SetSpeed(ctx, l.targetSpeed)
+	l.pendingSpeed = l.targetSpeed
+	l.pendingFan = l.fan
+	l.pendingCtx = ctx
+	l.applyPending = true
+	if !l.workerStarted {
+		l.workerStarted = true
+		go l.runFanWorker()
 	}
-	if err != nil {
-		l.lastErr = err.Error()
-		if l.telemetry != nil {
-			l.telemetry.LogEvent(ctx, otellog.SeverityError, "fan_error", err.Error(), attribute.Int("target_speed", l.targetSpeed))
+	select {
+	case l.applyNotify <- struct{}{}:
+	default:
+	}
+}
+
+func (l *Loop) runFanWorker() {
+	defer close(l.workerDone)
+	for {
+		select {
+		case <-l.stopWorker:
+			l.mu.Lock()
+			l.applyPending = false
+			l.applyBusy = false
+			l.idleCond.Broadcast()
+			l.mu.Unlock()
+			return
+		case <-l.applyNotify:
 		}
-		return
+
+		for {
+			l.mu.Lock()
+			if l.workerClosed {
+				l.applyPending = false
+				l.applyBusy = false
+				l.idleCond.Broadcast()
+				l.mu.Unlock()
+				return
+			}
+			if !l.applyPending || l.pendingFan == nil {
+				l.applyBusy = false
+				l.idleCond.Broadcast()
+				l.mu.Unlock()
+				break
+			}
+			speed := l.pendingSpeed
+			fan := l.pendingFan
+			ctx := l.pendingCtx
+			l.applyPending = false
+			l.applyBusy = true
+			l.mu.Unlock()
+
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			var err error
+			if speed == 0 {
+				err = fan.Off(ctx)
+			} else {
+				err = fan.SetSpeed(ctx, speed)
+			}
+
+			now := l.nowFn()
+			l.mu.Lock()
+			var tel *telemetry.Manager
+			if err != nil {
+				l.lastErr = err.Error()
+				tel = l.telemetry
+			} else {
+				l.lastErr = ""
+				l.appliedSpeed = speed
+				l.lastSentAt = now
+				l.hasSent = true
+			}
+			onApplied := l.onApplied
+			hasMore := l.applyPending && !l.workerClosed
+			if !hasMore {
+				l.applyBusy = false
+				l.idleCond.Broadcast()
+			}
+			l.mu.Unlock()
+
+			if err != nil && tel != nil {
+				tel.LogEvent(ctx, otellog.SeverityError, "fan_error", err.Error(), attribute.Int("target_speed", speed))
+			}
+			if onApplied != nil {
+				onApplied()
+			}
+			if !hasMore {
+				break
+			}
+		}
 	}
-	l.lastErr = ""
-	l.appliedSpeed = l.targetSpeed
-	l.lastSentAt = now
-	l.hasSent = true
 }
 
 func (l *Loop) effectiveHRLocked() uint8 {

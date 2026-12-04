@@ -106,17 +106,42 @@ func (s *Source) ScanTransport(ctx context.Context, transport string) (<-chan do
 // Connect routes a prefixed deviceID ("ble:...", "ant:...") or legacy unprefixed BLE ID
 // to the corresponding underlying HeartRateSource.
 func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HRReading, error) {
+	ch, _, err := s.ConnectWithEKG(ctx, deviceID)
+	return ch, err
+}
+
+// ConnectWithEKG routes a deviceID to the matching underlying HeartRateSource and
+// returns both the HR reading stream and the connection-scoped EKG stream.
+func (s *Source) ConnectWithEKG(ctx context.Context, deviceID string) (<-chan domain.HRReading, <-chan domain.EKGPacket, error) {
 	if len(s.sources) == 0 {
-		return nil, errors.New("multi: no heart rate sources configured")
+		return nil, nil, errors.New("multi: no heart rate sources configured")
 	}
 
+	target, strippedID := s.resolveTarget(deviceID)
+	s.mu.Lock()
+	s.active = target
+	s.mu.Unlock()
+
+	if ec, ok := target.(domain.EKGConnecter); ok {
+		return ec.ConnectWithEKG(ctx, strippedID)
+	}
+	ch, err := target.Connect(ctx, strippedID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ekgSrc, ok := target.(domain.EKGSource); ok {
+		return ch, ekgSrc.EKG(), nil
+	}
+	closedEKG := make(chan domain.EKGPacket)
+	close(closedEKG)
+	return ch, closedEKG, nil
+}
+
+func (s *Source) resolveTarget(deviceID string) (domain.HeartRateSource, string) {
 	for _, ns := range s.sources {
 		prefix := ns.Name + ":"
 		if strings.HasPrefix(deviceID, prefix) {
-			s.mu.Lock()
-			s.active = ns.Source
-			s.mu.Unlock()
-			return ns.Source.Connect(ctx, strings.TrimPrefix(deviceID, prefix))
+			return ns.Source, strings.TrimPrefix(deviceID, prefix)
 		}
 	}
 
@@ -124,16 +149,10 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 	// default to BLE if available, otherwise first source.
 	for _, ns := range s.sources {
 		if ns.Name == "ble" {
-			s.mu.Lock()
-			s.active = ns.Source
-			s.mu.Unlock()
-			return ns.Source.Connect(ctx, deviceID)
+			return ns.Source, deviceID
 		}
 	}
-	s.mu.Lock()
-	s.active = s.sources[0].Source
-	s.mu.Unlock()
-	return s.sources[0].Source.Connect(ctx, deviceID)
+	return s.sources[0].Source, deviceID
 }
 
 // EKG forwards to the active underlying source if it implements domain.EKGSource.

@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/bfarka/opendraft/internal/app"
 	"github.com/bfarka/opendraft/internal/config"
 	"github.com/bfarka/opendraft/internal/control"
 	"github.com/bfarka/opendraft/internal/domain"
@@ -33,7 +34,7 @@ const (
 )
 
 // FanFactory constructs a FanController for a discovered FanDevice.
-type FanFactory func(dev domain.FanDevice) domain.FanController
+type FanFactory = app.FanFactory
 
 // Messages
 type bleDeviceMsg domain.HRDevice
@@ -240,27 +241,7 @@ func (m *Model) persistState(force bool) {
 	if !force && (!snap.Running || snap.Mode != control.ModeAuto) {
 		return
 	}
-	now := time.Now().UTC()
-	st := state.RuntimeState{
-		Version: state.CurrentVersion,
-		Fan: state.FanState{
-			Running:     snap.Running,
-			Mode:        string(snap.Mode),
-			ManualSpeed: snap.ManualSpeed,
-			LastSpeed:   snap.TargetSpeed,
-			UpdatedAt:   now,
-		},
-		UpdatedAt: now,
-	}
-	if m.workoutRec != nil {
-		if active, ok := m.workoutRec.Active(); ok {
-			st.ActiveWorkout = &state.ActiveWorkoutState{
-				ID:        active.ID,
-				StartedAt: active.StartedAt,
-			}
-		}
-	}
-	_ = state.Save(m.statePath, st)
+	_ = app.SaveRuntimeState(m.statePath, snap, m.workoutRec, time.Now().UTC())
 }
 
 func (m *Model) workoutMeta() workout.SessionMeta {
@@ -373,14 +354,22 @@ func (m *Model) connectHR(dev domain.HRDevice) tea.Cmd {
 	}
 	connCtx, cancel := context.WithCancel(m.ctx)
 	return func() tea.Msg {
-		ch, err := m.hrSource.Connect(connCtx, dev.ID)
+		var ch <-chan domain.HRReading
+		var ekgCh <-chan domain.EKGPacket
+		var err error
+		if ec, ok := m.hrSource.(domain.EKGConnecter); ok {
+			ch, ekgCh, err = ec.ConnectWithEKG(connCtx, dev.ID)
+		} else {
+			ch, err = m.hrSource.Connect(connCtx, dev.ID)
+			if err == nil {
+				if ekgSrc, ok := m.hrSource.(domain.EKGSource); ok {
+					ekgCh = ekgSrc.EKG()
+				}
+			}
+		}
 		if err != nil {
 			cancel()
 			return hrConnectErrMsg{err: err}
-		}
-		var ekgCh <-chan domain.EKGPacket
-		if ekgSrc, ok := m.hrSource.(domain.EKGSource); ok {
-			ekgCh = ekgSrc.EKG()
 		}
 		return hrConnectedMsg{dev: dev, ch: ch, ekgCh: ekgCh, cancel: cancel}
 	}

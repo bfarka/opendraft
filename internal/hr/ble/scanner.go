@@ -212,8 +212,15 @@ func (s *Source) Scan(ctx context.Context) (<-chan domain.HRDevice, error) {
 // Connect connects to the given BLE device ID, subscribes to 0x2A37 notifications,
 // and streams decoded HR readings until ctx is canceled, the peripheral disconnects, or Close is called.
 func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HRReading, error) {
+	ch, _, err := s.ConnectWithEKG(ctx, deviceID)
+	return ch, err
+}
+
+// ConnectWithEKG connects to the given BLE device ID and returns both the HR reading
+// stream and the connection-scoped EKG packet stream (closed when not Polar PMD-capable).
+func (s *Source) ConnectWithEKG(ctx context.Context, deviceID string) (<-chan domain.HRReading, <-chan domain.EKGPacket, error) {
 	if err := s.ensureEnabled(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Stop any active scan before initiating a BLE connection on macOS/Linux.
@@ -231,7 +238,7 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		} else {
 			addr.Set(deviceID)
 			if addr == (bluetooth.Address{}) {
-				return nil, fmt.Errorf("ble device %q not found in recent scan", deviceID)
+				return nil, nil, fmt.Errorf("ble device %q not found in recent scan", deviceID)
 			}
 		}
 	}
@@ -245,7 +252,7 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			case <-timer.C:
 			}
 			if refreshedAddr, found := s.scanForDevice(ctx, deviceID, 5*time.Second); found {
@@ -254,9 +261,9 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 			}
 		}
 
-		ch, err := s.connectAttempt(ctx, deviceID, addr, usedCached, attempt+1)
+		ch, ekgCh, err := s.connectAttempt(ctx, deviceID, addr, usedCached, attempt+1)
 		if err == nil {
-			return ch, nil
+			return ch, ekgCh, nil
 		}
 		lastErr = err
 		if !isTransientBLEConnectErr(err) || ctx.Err() != nil {
@@ -272,10 +279,10 @@ func (s *Source) Connect(ctx context.Context, deviceID string) (<-chan domain.HR
 		)
 	}
 	logging.Error("ble HR connect failed", "device_id", deviceID, "err", lastErr)
-	return nil, lastErr
+	return nil, nil, lastErr
 }
 
-func (s *Source) connectAttempt(ctx context.Context, deviceID string, addr bluetooth.Address, usedCached bool, attempt int) (<-chan domain.HRReading, error) {
+func (s *Source) connectAttempt(ctx context.Context, deviceID string, addr bluetooth.Address, usedCached bool, attempt int) (<-chan domain.HRReading, <-chan domain.EKGPacket, error) {
 	logging.Info("ble HR connecting", "device_id", deviceID, "attempt", attempt)
 	dev, err := s.adapter.Connect(addr, bluetooth.ConnectionParams{
 		ConnectionTimeout: bluetooth.NewDuration(10 * time.Second),
@@ -290,16 +297,16 @@ func (s *Source) connectAttempt(ctx context.Context, deviceID string, addr bluet
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", deviceID, err)
+		return nil, nil, fmt.Errorf("connect to %s: %w", deviceID, err)
 	}
 	if dev.Address == (bluetooth.Address{}) {
-		return nil, fmt.Errorf("connect to %s: peripheral disconnected during connect", deviceID)
+		return nil, nil, fmt.Errorf("connect to %s: peripheral disconnected during connect", deviceID)
 	}
 
 	svcs, err := dev.DiscoverServices(nil)
 	if err != nil {
 		_ = dev.Disconnect()
-		return nil, fmt.Errorf("discover services: %w", err)
+		return nil, nil, fmt.Errorf("discover services: %w", err)
 	}
 	var hrSvc *bluetooth.DeviceService
 	var pmdSvc *bluetooth.DeviceService
@@ -316,13 +323,13 @@ func (s *Source) connectAttempt(ctx context.Context, deviceID string, addr bluet
 	}
 	if hrSvc == nil {
 		_ = dev.Disconnect()
-		return nil, fmt.Errorf("heart rate service 0x180D not found on %s", deviceID)
+		return nil, nil, fmt.Errorf("heart rate service 0x180D not found on %s", deviceID)
 	}
 
 	chars, err := hrSvc.DiscoverCharacteristics(nil)
 	if err != nil {
 		_ = dev.Disconnect()
-		return nil, fmt.Errorf("discover characteristics: %w", err)
+		return nil, nil, fmt.Errorf("discover characteristics: %w", err)
 	}
 	var hrChar *bluetooth.DeviceCharacteristic
 	for i := range chars {
@@ -333,7 +340,7 @@ func (s *Source) connectAttempt(ctx context.Context, deviceID string, addr bluet
 	}
 	if hrChar == nil {
 		_ = dev.Disconnect()
-		return nil, fmt.Errorf("heart rate characteristic 0x2A37 not found on %s", deviceID)
+		return nil, nil, fmt.Errorf("heart rate characteristic 0x2A37 not found on %s", deviceID)
 	}
 
 	stream := newHRStream(16)
@@ -392,7 +399,7 @@ func (s *Source) connectAttempt(ctx context.Context, deviceID string, addr bluet
 		_ = dev.Disconnect()
 		stream.close()
 		ekgSt.close()
-		return nil, fmt.Errorf("enable HR notifications: %w", err)
+		return nil, nil, fmt.Errorf("enable HR notifications: %w", err)
 	}
 
 	// Read optional Battery Service after HR notifications are active so any
@@ -472,7 +479,7 @@ func (s *Source) connectAttempt(ctx context.Context, deviceID string, addr bluet
 		ekgSt.close()
 	}()
 
-	return stream.ch, nil
+	return stream.ch, ekgSt.ch, nil
 }
 
 func isTransientBLEConnectErr(err error) bool {
