@@ -22,7 +22,7 @@ As a maintainer and user, I want non-blocking fan control, reduced disk/lock ove
 - [x] `workout.Recorder.RecordSeries` buffers writes and flushes on the 1 Hz ticker and on session stop.
 - [x] `web.Bridge.ConnectHR` does not spawn duplicate EKG reader goroutines, `ReconnectHR` uses `SavedHRDeviceID()`, and `Notify()` does not trigger `syncWorkout()`.
 - [x] Shared orchestration (curve validation/persistence, scanning, HR/Trainer/EKG streaming, reconnects, and runtime state recovery) lives in `internal/app`, with `web.Bridge`, `tui.Model`, and `cmd/opendraft` delegating to it.
-- [x] `EKGSource` / `HeartRateSource` binds EKG streaming cleanly without mutable `active` tracking in `multi.Source`.
+- [x] `HeartRateSource` binds EKG streaming to a connection via `domain.EKGConnecter` (legacy `EKGSource`/`multi.Source.EKG()` still uses mutable `active` for backward compatibility).
 - [x] `go fmt ./...`, `go vet ./...`, and `go test -race ./...` pass with improved coverage.
 
 ## Design & Architecture
