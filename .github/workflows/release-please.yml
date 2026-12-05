@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Keep binaries only on latest 10 releases
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const keep = 10;
