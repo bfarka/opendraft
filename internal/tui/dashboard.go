@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/bfarka/opendraft/internal/app"
 	"github.com/bfarka/opendraft/internal/control"
 )
 
@@ -62,27 +63,28 @@ func (m Model) updateCurveEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		maxSpd, err4 := strconv.Atoi(m.curveInputs[3])
 		winSec, err5 := strconv.Atoi(m.curveInputs[4])
 		pct, err6 := strconv.Atoi(m.curveInputs[5])
-		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || err6 != nil ||
-			minHR < 40 || minHR > 220 || maxHR <= minHR || maxHR > 240 ||
-			minSpd < 0 || minSpd > 100 || maxSpd < minSpd || maxSpd > 100 ||
-			winSec < 10 || winSec > 600 || pct < 1 || pct > 100 {
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || err6 != nil {
 			m.errMsg = "Invalid values (BPM 40-240, Fan 0-100%, Window 10-600s, P 1-100%)"
 			return m, nil
 		}
-		m.cfg.MinHR = uint8(minHR)
-		m.cfg.MinSpeed = minSpd
-		m.cfg.MaxHR = uint8(maxHR)
-		m.cfg.MaxSpeed = maxSpd
-		m.cfg.WindowSeconds = winSec
-		m.cfg.Percentile = pct
-		m.saveConfig()
-		m.loop.SetMapper(m.ctx, control.LinearMapper{
-			MinHR:    m.cfg.MinHR,
-			MaxHR:    m.cfg.MaxHR,
-			MinSpeed: m.cfg.MinSpeed,
-			MaxSpeed: m.cfg.MaxSpeed,
-		})
-		m.loop.SetWindowConfig(m.ctx, m.cfg.WindowSeconds, m.cfg.Percentile)
+		curve := app.CurveConfig{
+			MinHR:         uint8(minHR),
+			MaxHR:         uint8(maxHR),
+			MinSpeed:      minSpd,
+			MaxSpeed:      maxSpd,
+			WindowSeconds: winSec,
+			Percentile:    pct,
+		}
+		if err := app.ValidateCurve(curve); err != nil {
+			m.errMsg = "Invalid values (BPM 40-240, Fan 0-100%, Window 10-600s, P 1-100%)"
+			return m, nil
+		}
+		nextCfg, err := app.ApplyCurve(m.ctx, m.loop, m.cfgPath, m.cfg, curve)
+		if err != nil {
+			m.errMsg = fmt.Sprintf("Save/apply curve failed: %v", err)
+			return m, nil
+		}
+		m.cfg = nextCfg
 		if m.webBridge != nil {
 			m.webBridge.SetConfig(m.cfg)
 		}
@@ -177,12 +179,12 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.notifyWeb()
 
 	case "+", "=", "up":
-		m.loop.SetManualSpeed(m.ctx, snap.AppliedSpeed+5)
+		m.loop.SetManualSpeed(m.ctx, snap.TargetSpeed+5)
 		m.persistState(true)
 		m.notifyWeb()
 
 	case "-", "_", "down":
-		m.loop.SetManualSpeed(m.ctx, snap.AppliedSpeed-5)
+		m.loop.SetManualSpeed(m.ctx, snap.TargetSpeed-5)
 		m.persistState(true)
 		m.notifyWeb()
 

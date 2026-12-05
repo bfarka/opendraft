@@ -138,9 +138,6 @@ func (r *Recorder) RecordSeries(s Series) error {
 	if err := writeJSONLine(r.writer, s); err != nil {
 		return fmt.Errorf("write workout series: %w", err)
 	}
-	if err := r.writer.Flush(); err != nil {
-		return fmt.Errorf("flush workout series: %w", err)
-	}
 	return nil
 }
 

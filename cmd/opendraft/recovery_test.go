@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bfarka/opendraft/internal/app"
 	"github.com/bfarka/opendraft/internal/state"
 	"github.com/bfarka/opendraft/internal/workout"
 )
@@ -102,7 +103,7 @@ func TestLoadAndNormalizeRuntimeState(t *testing.T) {
 
 			tc.setup(t, statePath, store)
 
-			got, exists := loadAndNormalizeRuntimeState(statePath, store, tc.recoveryWindow)
+			got, exists := app.LoadAndNormalizeRuntimeState(statePath, store, tc.recoveryWindow)
 			if exists != tc.wantExists {
 				t.Fatalf("exists = %v, want %v", exists, tc.wantExists)
 			}
