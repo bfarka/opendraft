@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/bfarka/opendraft/compare/v1.15.3...v1.16.0) (2026-12-11)
+
+
+### Features
+
+* **tui:** upgrade bubbletea and lipgloss to v2 ([321fe07](https://github.com/bfarka/opendraft/commit/321fe074bf57312e4db61eb6989ec577b61406f1))
+
 ## [1.15.3](https://github.com/bfarka/opendraft/compare/v1.15.2...v1.15.3) (2026-12-11)
 
 
