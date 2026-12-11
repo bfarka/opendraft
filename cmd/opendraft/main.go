@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/bfarka/opendraft/internal/app"
 	"github.com/bfarka/opendraft/internal/config"
@@ -243,7 +243,7 @@ func run(args []string) error {
 	if stateExists {
 		m = m.WithRestoredRuntimeState(runtimeState, cfg.RecoveryWindow())
 	}
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx))
+	p := tea.NewProgram(m, tea.WithContext(ctx))
 	if bridge != nil {
 		bridge.SetOnDeviceSync(func(hr *domain.HRDevice, fan *domain.FanDevice, c config.Config, fanCtrl domain.FanController) {
 			p.Send(tui.WebDeviceSyncMsg{

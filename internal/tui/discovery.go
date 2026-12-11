@@ -6,13 +6,13 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/bfarka/opendraft/internal/domain"
 )
 
-func (m Model) updateDiscoveryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) updateDiscoveryKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
 		if m.fanCtrl != nil {

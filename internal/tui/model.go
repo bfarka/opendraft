@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/bfarka/opendraft/internal/app"
 	"github.com/bfarka/opendraft/internal/config"
@@ -583,14 +583,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if m.view == viewDiscovery {
 			return m.updateDiscoveryKey(msg)
 		}
 		return m.updateDashboardKey(msg)
 
-	case tea.MouseMsg:
-		if m.view == viewDashboard && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+	case tea.MouseClickMsg:
+		if m.view == viewDashboard && msg.Button == tea.MouseLeft {
 			return m.handleDashboardClick(msg)
 		}
 		return m, nil
@@ -600,11 +600,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // View renders the active TUI screen.
-func (m Model) View() string {
+func (m Model) View() tea.View {
+	var content string
 	if m.view == viewDiscovery {
-		return m.viewDiscoveryScreen()
+		content = m.viewDiscoveryScreen()
+	} else {
+		content = m.viewDashboardScreen()
 	}
-	return m.viewDashboardScreen()
+	v := tea.NewView(content)
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
 }
 
 func (m Model) renderHeader(screen string) string {
