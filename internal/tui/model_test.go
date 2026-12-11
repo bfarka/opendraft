@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/bfarka/opendraft/internal/config"
 	"github.com/bfarka/opendraft/internal/control"
@@ -41,40 +41,40 @@ func TestDiscoveryToDashboardAndManualOverride(t *testing.T) {
 	next, _ = m.Update(fanDeviceMsg{ID: "shellydimmer2-1", Name: "shellydimmer2-1 (Shelly)", IP: "192.168.1.80", Port: 80, Model: "shelly"})
 	m = next.(Model)
 
-	if !strings.Contains(m.View(), "TICKR 1234") || !strings.Contains(m.View(), "shellydimmer2-1") {
-		t.Fatalf("expected discovered devices in view:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "TICKR 1234") || !strings.Contains(m.View().Content, "shellydimmer2-1") {
+		t.Fatalf("expected discovered devices in view:\n%s", m.View().Content)
 	}
 
 	// Switch to Dimmer pane and select it.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(Model)
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
 	if m.selectedFan == nil || m.selectedFan.ID != "shellydimmer2-1" {
 		t.Fatalf("expected shellydimmer2-1 selected")
 	}
 
 	// Switch to Dashboard view.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 	m = next.(Model)
 	if m.view != viewDashboard {
 		t.Fatalf("expected viewDashboard")
 	}
 
 	// Initially stopped: Start button should be shown.
-	if !strings.Contains(m.View(), "START FAN") {
-		t.Fatalf("expected START FAN button in dashboard:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "START FAN") {
+		t.Fatalf("expected START FAN button in dashboard:\n%s", m.View().Content)
 	}
 
 	// Press space to START, then +5% manual speed applies to fan.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	m = next.(Model)
-	if !m.loop.State().Running || !strings.Contains(m.View(), "STOP FAN") {
-		t.Fatalf("expected STOP FAN button after start:\n%s", m.View())
+	if !m.loop.State().Running || !strings.Contains(m.View().Content, "STOP FAN") {
+		t.Fatalf("expected STOP FAN button after start:\n%s", m.View().Content)
 	}
 
 	// Manual +5% increases speed from 15% (entry speed on Start) to 20% and switches to MANUAL.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'+'}})
+	next, _ = m.Update(tea.KeyPressMsg{Code: '+', Text: "+"})
 	m = next.(Model)
 	defer m.loop.Close()
 	m.loop.WaitIdle()
@@ -84,7 +84,7 @@ func TestDiscoveryToDashboardAndManualOverride(t *testing.T) {
 	}
 
 	// Press space to STOP turns fan off.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	m = next.(Model)
 	m.loop.WaitIdle()
 	if m.loop.State().Running || fan.speed != 0 {
@@ -92,7 +92,7 @@ func TestDiscoveryToDashboardAndManualOverride(t *testing.T) {
 	}
 
 	// Toggle back to AUTO.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
 	m = next.(Model)
 	if m.loop.State().Mode != control.ModeAuto {
 		t.Fatalf("expected ModeAuto")
@@ -160,17 +160,17 @@ func TestStartupWithSavedHardwareOpensDashboard(t *testing.T) {
 	if m.selectedFan == nil || m.selectedFan.ID != "shellydimmer2-1" || m.selectedFan.IP != "192.168.1.80" {
 		t.Fatalf("expected saved fan preloaded, got %+v", m.selectedFan)
 	}
-	if !strings.Contains(m.View(), "SCAN DEVICES") {
-		t.Fatalf("expected SCAN DEVICES button on dashboard:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "SCAN DEVICES") {
+		t.Fatalf("expected SCAN DEVICES button on dashboard:\n%s", m.View().Content)
 	}
 
 	// Tab focuses SCAN DEVICES button, Enter activates it -> switches to viewDiscovery.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(Model)
 	if m.buttonFocus != 1 {
 		t.Fatalf("expected buttonFocus=1 after Tab, got %d", m.buttonFocus)
 	}
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
 	if m.view != viewDiscovery {
 		t.Fatalf("expected viewDiscovery after pressing focused SCAN DEVICES button")
@@ -191,43 +191,47 @@ func TestDashboardChartsAndCurveEditorWindowPercentile(t *testing.T) {
 	// Send HR readings and verify dashboard renders both charts and P80 readout.
 	next, _ := m.Update(hrReadingMsg(domain.HRReading{BPM: 145}))
 	m = next.(Model)
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "HR History (120s)") || !strings.Contains(view, "Fan Curve") || !strings.Contains(view, "P80") {
 		t.Fatalf("expected HR history chart, fan curve plot, and P80 in dashboard:\n%s", view)
 	}
 
 	// Open curve editor, verify 6 fields, and save updated WindowSeconds/Percentile.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
 	m = next.(Model)
 	if !m.editingCurve {
 		t.Fatalf("expected editingCurve=true")
 	}
-	if !strings.Contains(m.View(), "Window (seconds, 10-600)") || !strings.Contains(m.View(), "Percentile (%, 1-100)") {
-		t.Fatalf("expected window & percentile fields in curve editor:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "Window (seconds, 10-600)") || !strings.Contains(m.View().Content, "Percentile (%, 1-100)") {
+		t.Fatalf("expected window & percentile fields in curve editor:\n%s", m.View().Content)
 	}
 
 	// Navigate to Window field (index 4), replace with 60, then Tab to Percentile (index 5), replace with 75, and Enter.
 	for i := 0; i < 4; i++ {
-		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 		m = next.(Model)
 	}
 	for i := 0; i < 3; i++ {
-		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = next.(Model)
 	}
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'6', '0'}})
-	m = next.(Model)
+	for _, r := range []rune{'6', '0'} {
+		next, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		m = next.(Model)
+	}
 
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(Model)
 	for i := 0; i < 2; i++ {
-		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = next.(Model)
 	}
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'7', '5'}})
-	m = next.(Model)
+	for _, r := range []rune{'7', '5'} {
+		next, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		m = next.(Model)
+	}
 
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
 	if m.editingCurve {
 		t.Fatalf("expected editingCurve=false after Enter, errMsg=%q", m.errMsg)
@@ -245,30 +249,30 @@ func TestWebURLShownInDiscoveryAndDashboard(t *testing.T) {
 	m := NewModel(context.Background(), nil, nil, nil, "", config.Default()).
 		WithWebURL("http://127.0.0.1:8081")
 
-	if view := m.View(); !strings.Contains(view, "http://127.0.0.1:8081") {
+	if view := m.View().Content; !strings.Contains(view, "http://127.0.0.1:8081") {
 		t.Fatalf("expected WebUI URL in discovery view:\n%s", view)
 	}
 
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	next, _ := m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 	m = next.(Model)
-	if view := m.View(); !strings.Contains(view, "WebUI      : http://127.0.0.1:8081") {
+	if view := m.View().Content; !strings.Contains(view, "WebUI      : http://127.0.0.1:8081") {
 		t.Fatalf("expected WebUI URL in dashboard view:\n%s", view)
 	}
 }
 
 func TestVersionShownInViews(t *testing.T) {
 	m := NewModel(context.Background(), nil, nil, nil, "", config.Default())
-	if !strings.Contains(m.View(), "opendraft (dev)") {
-		t.Fatalf("expected default dev version in discovery view:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "opendraft (dev)") {
+		t.Fatalf("expected default dev version in discovery view:\n%s", m.View().Content)
 	}
 
 	m.version = "v1.2.3"
-	if !strings.Contains(m.View(), "opendraft (v1.2.3)") {
-		t.Fatalf("expected explicit version in discovery view:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "opendraft (v1.2.3)") {
+		t.Fatalf("expected explicit version in discovery view:\n%s", m.View().Content)
 	}
 
 	m.view = viewDashboard
-	if !strings.Contains(m.View(), "opendraft (v1.2.3)") {
-		t.Fatalf("expected explicit version in dashboard view:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "opendraft (v1.2.3)") {
+		t.Fatalf("expected explicit version in dashboard view:\n%s", m.View().Content)
 	}
 }
