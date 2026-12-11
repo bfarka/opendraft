@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/bfarka/opendraft/internal/app"
 	"github.com/bfarka/opendraft/internal/control"
@@ -37,8 +37,8 @@ func (m *Model) openCurveEditor() {
 	}
 }
 
-func (m Model) updateCurveEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
+func (m Model) updateCurveEditorKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.Code {
 	case tea.KeyEsc:
 		m.editingCurve = false
 		return m, nil
@@ -94,18 +94,16 @@ func (m Model) updateCurveEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cfg.MinHR, m.cfg.MinSpeed, m.cfg.MaxHR, m.cfg.MaxSpeed, m.cfg.Percentile, m.cfg.WindowSeconds)
 		return m, nil
 	default:
-		if msg.Type == tea.KeyRunes {
-			for _, r := range msg.Runes {
-				if r >= '0' && r <= '9' && len(m.curveInputs[m.curveCursor]) < 3 {
-					m.curveInputs[m.curveCursor] += string(r)
-				}
+		for _, r := range msg.Text {
+			if r >= '0' && r <= '9' && len(m.curveInputs[m.curveCursor]) < 3 {
+				m.curveInputs[m.curveCursor] += string(r)
 			}
 		}
 		return m, nil
 	}
 }
 
-func (m Model) handleDashboardClick(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleDashboardClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	// Buttons sit below the info box (rows ~11..15).
 	if msg.Y >= 10 && msg.Y <= 16 {
 		if msg.X >= 0 && msg.X <= 24 {
@@ -126,7 +124,7 @@ func (m Model) handleDashboardClick(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) updateDashboardKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.editingCurve {
 		return m.updateCurveEditorKey(msg)
 	}
@@ -146,7 +144,7 @@ func (m Model) updateDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab", "left", "right":
 		m.buttonFocus = 1 - m.buttonFocus
 
-	case " ", "enter":
+	case "space", "enter":
 		if m.buttonFocus == 1 {
 			m.view = viewDiscovery
 			m.statusMsg = "Scanning for BLE HR monitors and Shelly Dimmers..."
