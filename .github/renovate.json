@@ -8,8 +8,8 @@
   "packageRules": [
     {
       "matchManagers": ["gomod"],
-      "matchDepTypes": ["golang"],
-      "rangeStrategy": "bump",
+      "matchDepNames": ["go"],
+      "rangeStrategy": "replace",
       "semanticCommitType": "fix"
     }
   ]
