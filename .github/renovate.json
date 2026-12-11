@@ -4,5 +4,13 @@
   "vulnerabilityAlerts": {
     "semanticCommitType": "fix",
     "semanticCommitScope": "security"
-  }
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["golang"],
+      "rangeStrategy": "bump",
+      "semanticCommitType": "fix"
+    }
+  ]
 }
