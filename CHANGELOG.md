@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.15.2](https://github.com/bfarka/opendraft/compare/v1.15.1...v1.15.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** update go-opentelemetry ([f5b324c](https://github.com/bfarka/opendraft/commit/f5b324cd2a38a7cb622d0aab36ffdac438bea1df))
+* **deps:** update go-opentelemetry ([b34fce6](https://github.com/bfarka/opendraft/commit/b34fce658978452d90bb73de740ca9df62c5f6ea))
+
 ## [1.15.1](https://github.com/bfarka/opendraft/compare/v1.15.0...v1.15.1) (2026-12-04)
 
 
