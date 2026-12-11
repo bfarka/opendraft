@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.15.3](https://github.com/bfarka/opendraft/compare/v1.15.2...v1.15.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** update module golang.org/x/sys to v0.51.0 ([ac3d338](https://github.com/bfarka/opendraft/commit/ac3d3387025cb7a51ffc11a736c96d52392c8f34))
+* **deps:** update module golang.org/x/sys to v0.51.0 ([506a98f](https://github.com/bfarka/opendraft/commit/506a98f72585f21018dd668cf78e2b1010dea7ed))
+
 ## [1.15.2](https://github.com/bfarka/opendraft/compare/v1.15.1...v1.15.2) (2026-12-11)
 
 
