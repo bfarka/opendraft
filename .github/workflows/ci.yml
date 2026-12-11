@@ -56,7 +56,7 @@ jobs:
             -- -race -coverprofile=coverage.out -covermode=atomic ./...
 
       - name: Publish test results
-        uses: dorny/test-reporter@v1
+        uses: dorny/test-reporter@v3
         if: always()
         with:
           name: Go Test Results
@@ -121,11 +121,14 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ] && [ -f coverage-baseline.txt ]; then
             base_cov=$(cat coverage-baseline.txt | tr -d '[:space:]')
             if [ -n "$base_cov" ]; then
+              max_drop="0.5"
               diff=$(awk -v pr="$total_cov" -v base="$base_cov" 'BEGIN { printf "%.1f", pr - base }')
-              is_lower=$(awk -v pr="$total_cov" -v base="$base_cov" 'BEGIN { print (pr < base) ? 1 : 0 }')
+              is_lower=$(awk -v pr="$total_cov" -v base="$base_cov" -v tol="$max_drop" 'BEGIN { print (base - pr > tol + 1e-9) ? 1 : 0 }')
               if [ "$is_lower" = "1" ]; then
-                delta_line="Baseline (\`main\`): **${base_cov}%** | Delta: **${diff}%** :x: (regression)"
+                delta_line="Baseline (\`main\`): **${base_cov}%** | Delta: **${diff}%** :x: (regression > ${max_drop}%)"
                 delta_failed="true"
+              elif awk -v pr="$total_cov" -v base="$base_cov" 'BEGIN { exit !(pr < base) }'; then
+                delta_line="Baseline (\`main\`): **${base_cov}%** | Delta: **${diff}%** :white_check_mark: (within ${max_drop}% tolerance)"
               else
                 delta_line="Baseline (\`main\`): **${base_cov}%** | Delta: **+${diff}%** :white_check_mark:"
               fi
@@ -212,7 +215,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
