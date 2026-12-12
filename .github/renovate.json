@@ -9,6 +9,7 @@
     {
       "matchManagers": ["gomod"],
       "matchDepNames": ["go"],
+      "enabled": true,
       "versioning": "semver",
       "rangeStrategy": "replace",
       "semanticCommitType": "fix"

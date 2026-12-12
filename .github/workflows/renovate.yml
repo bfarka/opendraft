@@ -22,6 +22,6 @@ jobs:
         uses: renovatebot/github-action@v48.0.1
         env:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
-          LOG_LEVEL: info
+          LOG_LEVEL: debug
         with:
           token: ${{ secrets.RENOVATE_TOKEN || github.token }}
