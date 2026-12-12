@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.16.1](https://github.com/bfarka/opendraft/compare/v1.16.0...v1.16.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** update go module directive to v1.27.5 ([997806f](https://github.com/bfarka/opendraft/commit/997806f705fb430740a7e6d219a3e752c519ee75))
+* **deps:** update go module directive to v1.27.5 ([163c063](https://github.com/bfarka/opendraft/commit/163c06310aea14369a9c00b733c871694da01255))
+
 ## [1.16.0](https://github.com/bfarka/opendraft/compare/v1.15.3...v1.16.0) (2026-12-11)
 
 
