@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.3](https://github.com/bfarka/opendraft/compare/v1.16.2...v1.16.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** update module charm.land/lipgloss/v2 to v2.1.2 ([3bace49](https://github.com/bfarka/opendraft/commit/3bace49c05d1430d314f3c924da5c9c2fa0d5186))
+
 ## [1.16.2](https://github.com/bfarka/opendraft/compare/v1.16.1...v1.16.2) (2026-12-22)
 
 
