@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.16.4](https://github.com/bfarka/opendraft/compare/v1.16.3...v1.16.4) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** update module charm.land/bubbletea/v2 to v2.5.0 ([ef90db3](https://github.com/bfarka/opendraft/commit/ef90db37226b4ab5458b8fdcb5667cdf9da7dff6))
+* **deps:** update module charm.land/bubbletea/v2 to v2.5.0 ([28a0431](https://github.com/bfarka/opendraft/commit/28a043121d89886c8a7d0a83c0c227b402e27f99))
+
 ## [1.16.3](https://github.com/bfarka/opendraft/compare/v1.16.2...v1.16.3) (2026-12-31)
 
 
